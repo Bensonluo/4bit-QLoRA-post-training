@@ -14,6 +14,12 @@ from src.workbench.recipes import preview_recipe, validate_analysis
 from src.workbench.sources import profile_source, read_source
 
 CSV = "编号,客户描述,类别,处理结果\n001,杯子破损,质量,补发\n002,物流未更新,物流,补发\n".encode()
+# Five rows with three answers: eight answer-distinct pairs, so pairing rounds can change question.
+RICH_CSV = (
+    "编号,客户描述,类别,处理结果\n"
+    "101,把手松动,质量,维修\n102,把手断裂,质量,换新\n103,配送延迟,物流,补偿\n"
+    "104,物流未更新,物流,催单\n105,尺寸不符,退换,退货\n"
+).encode()
 
 
 def test_structured_cell_does_not_silently_overwrite_duplicate_keys():

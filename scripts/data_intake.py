@@ -17,6 +17,7 @@ from src.agent.intake import CompatibleChatClient
 from src.agent.providers import PROVIDERS, AgentSettings, check_connection, load_settings
 from src.workbench.intake_service import (
     IntakeService,
+    contrast_question_note,
     contrast_streak_banner,
     next_action,
     next_action_phrase,
@@ -1682,20 +1683,26 @@ def main() -> int:
                     file=sys.stderr,
                 )
             elif status["verdict"] == "verified" and status["needs_second_round"]:
+                # 样例的题已用尽时,补上「下一轮只能重复旧题」的说明(contrast_question_note)。
                 print(
                     f"对比核验：已连续 {status['streak']} 轮配对正确；"
-                    "还需再连续配对正确一轮（二连对）才算真正看清。",
+                    "还需再连续配对正确一轮（二连对）才算真正看清。"
+                    + contrast_question_note(status),
                     file=sys.stderr,
                 )
             elif status["verdict"] == "verified":
-                # 三档连胜与页面同源:三轮及以上在达标句后追加连胜句(contrast_streak_banner)。
+                # 三档连胜与页面同源:三轮及以上、或连胜各轮同题时,在达标句后追加连胜句
+                # (contrast_streak_banner)——同题的连胜不写成「多组不同题目」。
                 line = f"对比核验：已连续 {status['streak']} 轮配对正确（二连对达标）。"
-                if status["streak"] >= 3:
+                if status["streak"] >= 3 or status.get("distinct_questions") == 1:
                     line += contrast_streak_banner(status)
                 print(line, file=sys.stderr)
             else:
+                # The mismatch line carries the repeated-question note as the page banner
+                # does: whether the next round can change is a property of the sample.
                 print(
-                    "对比核验：最近一次配对错误——此前的确认可能是盲点头；请重新查看预览后再确认。",
+                    "对比核验：最近一次配对错误——此前的确认可能是盲点头；请重新查看预览后再确认。"
+                    + contrast_question_note(status),
                     file=sys.stderr,
                 )
         elif args.command == "full-validate":
@@ -2026,33 +2033,37 @@ def main() -> int:
                 if row_id in mapping:
                     raise ValueError(f"行 {row_id} 重复作答。")
                 mapping[row_id] = value
-            result = service.submit_contrast_check(args.session_id, args.check_id, mapping)
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            submitted = service.submit_contrast_check(args.session_id, args.check_id, mapping)
+            print(json.dumps(submitted, ensure_ascii=False, indent=2))
             # 连胜口径如实亮出：二连对才算真正看清，只对一轮时点名还差一轮。
             status = service.contrast_check_status(args.session_id) or {}
-            if result["verdict"] == "verified":
+            if submitted["verdict"] == "verified":
                 if status.get("needs_second_round"):
+                    # 样例的题已用尽时,补上「下一轮只能重复旧题」的说明(contrast_question_note)。
                     print(
-                        f"\n判定：verified（{result['matched']}/{result['total']} 配对正确）；"
+                        f"\n判定：verified（{submitted['matched']}/{submitted['total']} 配对正确）；"
                         f"已连续 {status.get('streak', 1)} 轮，"
-                        "还需再连续配对正确一轮（二连对）才算真正看清。",
+                        "还需再连续配对正确一轮（二连对）才算真正看清。"
+                        + contrast_question_note(status),
                         file=sys.stderr,
                     )
                 else:
-                    # 三档连胜与页面同源:三轮及以上在达标句后追加连胜句(contrast_streak_banner)。
+                    # 三档连胜与页面同源:三轮及以上、或连胜各轮同题时,在达标句后追加连胜句
+                    # (contrast_streak_banner)——同题的连胜不写成「多组不同题目」。
                     line = (
-                        f"\n判定：verified（{result['matched']}/{result['total']} 配对正确）；"
+                        f"\n判定：verified（{submitted['matched']}/{submitted['total']} 配对正确）；"
                         f"已连续 {status.get('streak', 2)} 轮配对正确（二连对达标）。"
                     )
-                    if status.get("streak", 2) >= 3:
+                    if status.get("streak", 2) >= 3 or status.get("distinct_questions") == 1:
                         line += contrast_streak_banner(status)
                     print(line, file=sys.stderr)
             else:
                 print(
-                    f"\n判定：mismatch（{result['matched']}/{result['total']} 配对正确）。",
+                    f"\n判定：mismatch（{submitted['matched']}/{submitted['total']} 配对正确）。",
                     file=sys.stderr,
                 )
-            print(result["verdict_note"], file=sys.stderr)
+            note = contrast_question_note(status) if submitted["verdict"] != "verified" else ""
+            print(submitted["verdict_note"] + note, file=sys.stderr)
             return 0
         elif args.command == "answer-sheet":
             # 介入点 10 编码:把「由了解业务的人填写」变成可交接的文件。行筛选、

@@ -26,8 +26,8 @@ from tests.unit.test_workbench_training_runs import (  # noqa: F401
 
 
 def test_open_generation_auto_execution_to_manual_review_iteration(
-    environment,
-    tmp_path,  # noqa: F811
+    environment,  # noqa: F811
+    tmp_path,
 ):
 
     repository = Path(__file__).resolve().parents[2]

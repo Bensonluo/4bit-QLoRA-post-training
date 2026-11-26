@@ -317,7 +317,7 @@ def test_real_worker_independently_rejects_answer_boundary_before_training(envir
 def test_technical_recovery_preserves_selected_or_historical_default_protocol(
     answer_environment, historical, unexpected_data_change
 ):
-    _, session, training, _ = answer_environment
+    intake, session, training, _ = answer_environment
     parent = _prepare(
         answer_environment, sft_protocol=LEGACY_PROTOCOL if historical else ANSWER_PROTOCOL
     )
@@ -327,6 +327,15 @@ def test_technical_recovery_preserves_selected_or_historical_default_protocol(
         parent["config_digest"] = content_digest(parent["config"])
     parent.update(status="failed", recover_technical_failures=True)
     directory = training._directory(parent["run_id"])
+    # Automatic retry is authorized only for a parent bound to its task store,
+    # the same binding start() records for a recovery-authorized run.
+    binding = {
+        "root": str(intake.root.resolve()),
+        "session_id": session.session_id,
+        "run_id": parent["run_id"],
+    }
+    parent["recovery_binding_digest"] = content_digest(binding)
+    write_json(directory / "intake-store.json", binding)
     write_json(directory / "config.json", parent["config"])
     write_json(directory / "run.json", parent)
     exc = _exception()

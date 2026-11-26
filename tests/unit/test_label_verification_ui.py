@@ -312,9 +312,11 @@ def test_contrast_check_third_round_is_optional_entry(data_page, monkeypatch):
 def test_contrast_meeting_copy_matches_optional_behavior(data_page, monkeypatch):
     """二连对达标后文案与行为一致:入口说「可选提高置信度」,不说「需要」。"""
     import src.agent.intake
-    from tests.unit.test_data_intake import analysis, model_for
+    from tests.unit.test_data_intake import RICH_CSV, analysis, model_for
 
-    service, session, page = data_page
+    service, _, page = data_page
+    # "Raise confidence" needs a question left to change; the two-row fixture holds one question.
+    session = service.create("根据客户首次描述预测类别", "工单.csv", RICH_CSV)
     monkeypatch.setattr(
         src.agent.intake, "CompatibleChatClient", lambda *a, **kw: model_for(analysis())
     )

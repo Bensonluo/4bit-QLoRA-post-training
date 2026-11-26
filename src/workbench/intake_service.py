@@ -8,6 +8,7 @@ import random
 import re
 import sqlite3
 import zlib
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal
@@ -63,6 +64,126 @@ def _contrast_binding(session: IntakeSession) -> str | None:
             "preview": session.preview.model_dump(mode="json"),
         }
     )
+
+
+def _contrast_question_pool(labelled: list[PreviewRow]) -> int:
+    """How many pairing questions (pairs of rows with different answers) a sample holds."""
+    counts = Counter(row.target for row in labelled)
+    rows = len(labelled)
+    return rows * (rows - 1) // 2 - sum(count * (count - 1) // 2 for count in counts.values())
+
+
+# A sample of up to this many labelled rows has its unused questions listed. A larger
+# sample picks a row that still has an unused partner instead of listing every question.
+_CONTRAST_LISTED_ROWS = 64
+
+
+def _contrast_pair_is_fresh(
+    labelled: list[PreviewRow], pair: tuple[int, int], used: set[frozenset[str]]
+) -> bool:
+    """Whether two rows have different answers and no completed round paired them."""
+    first, second = pair
+    return labelled[first].target != labelled[second].target and (
+        frozenset((labelled[first].row_id, labelled[second].row_id)) not in used
+    )
+
+
+def _unused_contrast_pairs(
+    labelled: list[PreviewRow], used: set[frozenset[str]]
+) -> list[tuple[int, int]]:
+    """Every question no completed round used, as a sorted index pair; empty if too many."""
+    if len(labelled) > _CONTRAST_LISTED_ROWS:
+        return []
+    by_target: dict[str | None, list[int]] = {}
+    for index, row in enumerate(labelled):
+        by_target.setdefault(row.target, []).append(index)
+    groups = list(by_target.values())
+    pairs = [
+        (min(left, right), max(left, right))
+        for position, first in enumerate(groups)
+        for second in groups[position + 1 :]
+        for left in first
+        for right in second
+    ]
+    return [pair for pair in sorted(pairs) if _contrast_pair_is_fresh(labelled, pair, used)]
+
+
+def _seeded_pair(rng: random.Random, size: int) -> tuple[int, int]:
+    """Two distinct positions drawn in ascending order."""
+    first, second = sorted(rng.sample(range(size), 2))
+    return first, second
+
+
+def _open_rows(labelled: list[PreviewRow], used: set[frozenset[str]]) -> list[int]:
+    """The rows that still form an unused question with another row.
+
+    A row has as many possible partners as there are rows with another answer, and each
+    question in `used` pairs it with one of them, so counting decides without listing
+    the questions. Every question pairs two rows with different answers, so no open row
+    means every question is used. Row ids are positions within one preview, so each row
+    is counted once.
+    """
+    counts = Counter(row.target for row in labelled)
+    positions = {row.row_id: index for index, row in enumerate(labelled)}
+    paired = [0] * len(labelled)
+    for question in used:
+        for row_id in question:
+            if row_id in positions:
+                paired[positions[row_id]] += 1
+    return [
+        index
+        for index, row in enumerate(labelled)
+        if len(labelled) - counts[row.target] - paired[index] > 0
+    ]
+
+
+def _draw_contrast_pair(
+    labelled: list[PreviewRow], used: set[frozenset[str]], seed: int
+) -> tuple[int, int]:
+    """The two rows of one pairing round, as indices into `labelled`.
+
+    A second verified round rules out a lucky first one only when it asks a different
+    question: the verdict of the first round already told the user the right pairing.
+    So a question no completed round used always wins, and a question repeats only
+    once every question is used. Preference order: the round's own seeded draw when it
+    is fresh; otherwise a seeded pick among the unused questions, listed for a small
+    sample and built from a row with a free partner for a large one; once every
+    question is used, the seeded draw made answer-distinct.
+    """
+    rng = random.Random(seed)
+    drawn = _seeded_pair(rng, len(labelled))
+    if _contrast_pair_is_fresh(labelled, drawn, used):
+        return drawn
+    if len(labelled) > _CONTRAST_LISTED_ROWS:
+        open_rows = _open_rows(labelled, used)
+        if open_rows:
+            first = rng.choice(open_rows)
+            # The shuffled order draws the partner by seed among the rows that still form
+            # an unused question with `first`; the row order would always take the first.
+            order = list(range(len(labelled)))
+            rng.shuffle(order)
+            partner = next(
+                (
+                    index
+                    for index in order
+                    if _contrast_pair_is_fresh(labelled, (first, index), used)
+                ),
+                None,
+            )
+            # Every listed row has such a partner; should that ever fail, the round takes
+            # the last resort below instead of raising.
+            if partner is not None:
+                return min(first, partner), max(first, partner)
+    else:
+        unused = _unused_contrast_pairs(labelled, used)
+        if unused:
+            return random.Random(seed).choice(unused)
+    first, second = drawn
+    if labelled[first].target == labelled[second].target:
+        second = next(
+            index for index, row in enumerate(labelled) if row.target != labelled[first].target
+        )
+    return first, second
 
 
 def _mature_ready_ids(preview, recipe) -> set[str]:
@@ -693,22 +814,19 @@ class IntakeService:
         binding = _contrast_binding(session)
         if binding is None:
             raise ValueError("请先完成分析并生成真实预览，再进行对比核验。")
-        # 轮次感知抽样:已完成轮数计入种子,每轮换一组题,二连对防瞎蒙。
+        # The round number feeds the seed (a new round is a new draw by default) and the
+        # questions already asked steer the draw away from a repeat while any is left.
         with self._connect() as connection:
-            round_row = connection.execute(
-                "SELECT COUNT(*) FROM contrast_checks "
+            completed = connection.execute(
+                "SELECT row_ids FROM contrast_checks "
                 "WHERE session_id=? AND binding=? AND status='completed'",
                 (session.session_id, binding),
-            ).fetchone()
-        round_number = (round_row[0] if round_row else 0) + 1
+            ).fetchall()
+        round_number = len(completed) + 1
+        used = {frozenset(json.loads(row_ids)) for (row_ids,) in completed}
         seed = zlib.crc32(f"{binding}:{round_number}".encode())
-        first, second = sorted(random.Random(seed).sample(range(len(labelled)), 2))
+        first, second = _draw_contrast_pair(labelled, used, seed)
         rows = [labelled[first], labelled[second]]
-        if rows[0].target == rows[1].target:  # 确定性兜底:答案必须不同
-            for candidate in labelled:
-                if candidate.target != rows[0].target:
-                    rows[1] = candidate
-                    break
         options = [rows[0].target, rows[1].target]
         random.Random(seed + 1).shuffle(options)
         check_id = uuid4().hex
@@ -806,6 +924,10 @@ class IntakeService:
         needs_second_round 语义不变(连胜不足两轮即需要再核验)。
         history 按轮次升序记录每一轮的题目、选择与对错——「二连对」不是
         口号,页面上每一轮都可回查核对。
+
+        question_pool counts the pairing questions the sample holds (pairs of rows
+        with different answers), unused_questions those no completed round asked yet,
+        and distinct_questions how many different questions the current streak asked.
         """
         session = self.load(session_id)
         if session.preview is None:
@@ -815,7 +937,7 @@ class IntakeService:
             return None
         with self._connect() as connection:
             rows = connection.execute(
-                "SELECT verdict, result FROM contrast_checks "
+                "SELECT verdict, result, row_ids FROM contrast_checks "
                 "WHERE session_id=? AND binding=? AND status='completed' "
                 "ORDER BY created_at DESC",
                 (session.session_id, binding),
@@ -823,16 +945,23 @@ class IntakeService:
         if not rows:
             return None
         streak = 0
-        for verdict, _ in rows:
-            if verdict == "verified":
-                streak += 1
-            else:
+        streak_questions = set()
+        for verdict, _, row_ids in rows:
+            if verdict != "verified":
                 break
+            streak += 1
+            streak_questions.add(frozenset(json.loads(row_ids)))
+        # How much of the sample the rounds covered. A streak that kept the same
+        # question proves no more than its first round, whatever its length.
+        questions = {frozenset(json.loads(row_ids)) for _, _, row_ids in rows}
+        pool = _contrast_question_pool(
+            [row for row in session.preview.rows if row.target is not None]
+        )
         # 题目原文从当前预览行取:绑定一致说明预览行未变,按 row_id 回查;
         # 万一预览行已被替换,保留 row_id 本身,不编造题目。
         by_id = {row.row_id: row.input for row in session.preview.rows}
         history = []
-        for round_number, (verdict, result_json) in enumerate(reversed(rows), start=1):
+        for round_number, (verdict, result_json, _) in enumerate(reversed(rows), start=1):
             parsed = json.loads(result_json) if result_json else {}
             history.append(
                 {
@@ -855,6 +984,9 @@ class IntakeService:
             "verdict": rows[0][0],
             "streak": streak,
             "needs_second_round": streak < 2,
+            "question_pool": pool,
+            "unused_questions": max(pool - len(questions), 0),
+            "distinct_questions": len(streak_questions),
             "history": history,
             **(json.loads(rows[0][1]) if rows[0][1] else {}),
         }
@@ -1535,16 +1667,67 @@ def contrast_streak_banner(status: dict | None) -> str:
     三档如实分述:一轮对还差一轮(二连对才算真正看清,防瞎蒙)、二连对达标、
     三轮及以上连胜(经多组不同题目反复配对核对);最近配错点名盲点头风险。
     尚未核验返回空串,由调用方给各自的入口语,不在此编造档位。
+    While the sample has no unused question (contrast_question_note is not empty), 「不同的题」
+    and 「多组不同题目」 do not hold: the one-round sentence carries the note inside it, a
+    streak whose rounds all asked one question becomes one sentence saying so, and a streak
+    that mixed new and repeated questions says how many rounds repeated one.
     """
     if status is None or status.get("verdict") not in ("verified", "mismatch"):
         return ""
     if status["verdict"] == "mismatch":
-        return "上次配对有误——此前的确认可能是盲点头；请重新查看预览。"
+        return "上次配对有误——此前的确认可能是盲点头；请重新查看预览。" + contrast_question_note(
+            status
+        )
     streak = status.get("streak", 0)
     if streak < 1:
         return ""  # verified 但连胜计数缺失:不编造档位
+    if streak >= 2 and status.get("distinct_questions") == 1:
+        # "经多组不同题目" would be false: every round of the streak asked the same question.
+        label = "二连对" if streak == 2 else f"{streak}轮连胜"
+        scope = "样例中答案不同的输入只有两条，这" if status.get("question_pool") == 1 else "这"
+        return f"对比核验{label}：{scope} {streak} 轮题目相同；不能排除第一次是碰巧蒙对。"
     if streak >= 3:
+        distinct = status.get("distinct_questions")
+        if isinstance(distinct, int) and distinct < streak:
+            # Some rounds repeated a question: "repeatedly with different questions" overstates it.
+            return (
+                f"对比核验{streak}轮连胜：转换的业务含义经{distinct}组不同题目配对核对，"
+                f"其中{streak - distinct}轮重复了旧题。"
+            )
         return f"对比核验{streak}轮连胜：转换的业务含义经多组不同题目反复配对核对。"
     if streak == 2:
         return "对比核验二连对：转换的业务含义经两组不同题目配对核对。"
+    note = contrast_question_note(status)
+    if note:
+        return f"第一轮配对正确。{note}再配对一次即完成对比核验。"
     return "第一轮配对正确。再配一组不同的题(二连对)完成对比核验——防止碰巧蒙对。"
+
+
+def contrast_question_note(status: dict | None) -> str:
+    """Why one more pairing round adds no evidence; "" while an unused question exists.
+
+    Shared by the page banner, the optional-round caption and the CLI. That the next
+    round repeats a question is a property of the sample and opens the note whatever the
+    last verdict was. What the repeat is worth depends on it: after a correct round it
+    cannot rule out a lucky first answer, and after a wrong one the correct pairing is
+    already on record (the history table and the submit result list it). Status values
+    without pool fields predate the count and stay unqualified.
+    """
+    if not status or status.get("unused_questions") != 0:
+        return ""
+    one_question = status.get("question_pool") == 1
+    if status.get("verdict") == "mismatch":
+        return (
+            "样例中答案不同的输入只有两条，下一组题会与这一组相同（无法换题）；"
+            if one_question
+            else "样例能出的题都已配过，下一组题会与之前某一组相同（无法换题）；"
+        ) + "刚配错的那一轮已显示正确答案，重复这道题配对正确不能说明已看清含义。"
+    if one_question:
+        return (
+            "样例中答案不同的输入只有两条，下一组题会与这一组相同（无法换题）；"
+            "重复同一组题不能排除之前答对是碰巧蒙对。"
+        )
+    return (
+        "样例能出的题都已配过，下一组题会与之前某一组相同（无法换题）；"
+        "重复旧题不能排除之前答对是碰巧蒙对。"
+    )

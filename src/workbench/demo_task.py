@@ -13,6 +13,7 @@ import csv
 import hashlib
 import io
 from pathlib import Path
+from typing import TypedDict
 
 DEMO_GOAL = "根据客户首次咨询判断售后问题类型"
 DEMO_DESCRIPTION = (
@@ -139,6 +140,54 @@ def variant_of_sample_source(source_digest: str, project_root: Path) -> str | No
         sample = _demo_bytes(project_root, spec["sample"])
         if sample is not None and source_digest == hashlib.sha256(sample).hexdigest():
             return variant
+    return None
+
+
+class DemoBaselineFields(TypedDict):
+    """Column mapping the keyless basic-analysis form is prefilled with for a demo task."""
+
+    target: str
+    inputs: list[str]
+    groups: list[str]
+    excluded: list[str]
+
+
+# The demo samples ship with the product, so their column meanings are known facts
+# rather than guesses (DEMO_DESCRIPTION and the variant descriptions state them to
+# the user): 编号 is a row number and 处理结果 is a post-hoc outcome. This is the
+# mapping the CLI prints as the keyless follow-up command after `create --demo`.
+_DEMO_BASELINE_GROUP = "编号"
+_DEMO_BASELINE_EXCLUDED: dict[str | None, tuple[str, ...]] = {None: ("处理结果",)}
+
+
+def demo_baseline_fields(
+    source_digest: str, columns: list[str] | tuple[str, ...], project_root: Path
+) -> DemoBaselineFields | None:
+    """Prefill for the keyless basic-analysis form; None unless the source is a demo sample.
+
+    Like `is_demo_session`, the match is by content digest: a file that merely shares
+    the demo file name is not a demo. Only columns present in the data are returned,
+    and nothing is returned when the answer column or every input column is missing.
+    """
+    present = set(columns)
+    for variant, (inputs, target) in _SAMPLE_FIELDS.items():
+        name = DEMO_SAMPLE_NAME if variant is None else DEMO_VARIANTS[variant]["sample"]
+        data = _demo_bytes(project_root, name)
+        if data is None or target not in present:
+            continue
+        if source_digest != hashlib.sha256(data).hexdigest():
+            continue
+        if not any(column in present for column in inputs):
+            return None
+        fields: DemoBaselineFields = {
+            "target": target,
+            "inputs": [column for column in inputs if column in present],
+            "groups": [_DEMO_BASELINE_GROUP] if _DEMO_BASELINE_GROUP in present else [],
+            "excluded": [
+                column for column in _DEMO_BASELINE_EXCLUDED.get(variant, ()) if column in present
+            ],
+        }
+        return fields
     return None
 
 

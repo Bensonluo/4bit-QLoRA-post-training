@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -42,7 +43,13 @@ def stage_demo_files(project_root: Path) -> None:
         "generation_qa_full.csv",
         "extraction_id_sample.csv",
     ):
-        shutil.copy(REPO_EXAMPLES / name, target / name)
+        # Written beside the target and swapped in by one rename: a test process that
+        # shares this directory (the repository's own PROJECT_ROOT) reads a complete
+        # file at any moment. The name carries the process id, so two stagings never
+        # write into one temporary file.
+        staged = target / f"{name}.{os.getpid()}.staging"
+        shutil.copy(REPO_EXAMPLES / name, staged)
+        staged.replace(target / name)
 
 
 @pytest.fixture()

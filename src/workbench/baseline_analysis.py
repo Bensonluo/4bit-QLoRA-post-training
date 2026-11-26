@@ -11,7 +11,10 @@ in findings — it never invents business meaning.
 from __future__ import annotations
 
 from collections import Counter
+from pathlib import Path
+from typing import Literal, TypedDict
 
+from src.workbench.demo_task import demo_baseline_fields
 from src.workbench.intake_models import (
     DataRecipe,
     FieldRole,
@@ -25,6 +28,189 @@ from src.workbench.intake_models import (
 _CATEGORICAL_MAX_DISTINCT = 20
 _OPEN_TEXT_MIN_AVG_LENGTH = 40.0
 _TIME_PROBLEM_LIMIT = 3
+
+
+class ColumnMapping(TypedDict):
+    """The column choices of the keyless form."""
+
+    target: str
+    groups: list[str]
+    excluded: list[str]
+
+
+class BaselineFormDefaults(TypedDict):
+    """What the keyless form may preselect without guessing.
+
+    `matches_applied` is True when the form shows the column mapping of the baseline
+    applied earlier. Only then are `temporal` and `instruction` — what that baseline
+    carries besides its mapping — what the form starts from; otherwise both are None.
+    """
+
+    target: str
+    groups: list[str]
+    excluded: list[str]
+    source: Literal["demo", "applied_baseline"]
+    matches_applied: bool
+    temporal: dict[str, str] | None
+    instruction: str | None
+
+
+def _applied_baseline_recipe(session: IntakeSession) -> DataRecipe | None:
+    """The recipe the keyless form produced earlier for this task, if there is one."""
+    if session.agent_model != "baseline-deterministic" or session.analysis is None:
+        return None
+    recipe = session.analysis.recipe
+    if recipe is None or len(recipe.targets) != 1:
+        return None
+    if recipe.targets[0].column not in session.source.columns:
+        return None
+    return recipe
+
+
+def applied_baseline_answer(session: IntakeSession) -> str | None:
+    """The answer column of the baseline the keyless form applied earlier, if there is one."""
+    recipe = _applied_baseline_recipe(session)
+    return recipe.targets[0].column if recipe is not None else None
+
+
+def applied_baseline_mapping(session: IntakeSession) -> ColumnMapping | None:
+    """The form choices that reproduce the baseline the keyless form applied earlier, if any."""
+    recipe = _applied_baseline_recipe(session)
+    return _column_mapping(recipe, list(session.source.columns)) if recipe is not None else None
+
+
+def applied_baseline_instruction(session: IntakeSession) -> str | None:
+    """The instruction of the baseline the keyless form applied earlier, if it carries one."""
+    recipe = _applied_baseline_recipe(session)
+    return (recipe.instruction or None) if recipe is not None else None
+
+
+def _column_mapping(recipe: DataRecipe, columns: list[str]) -> ColumnMapping:
+    """The form choices that reproduce a recipe: answer column, group columns, the rest."""
+    target = recipe.targets[0].column
+    groups = [column for column in recipe.group_columns if column in columns]
+    used = {field.column for field in recipe.inputs} | set(groups) | {target}
+    return {
+        "target": target,
+        "groups": groups,
+        "excluded": [column for column in columns if column not in used],
+    }
+
+
+def baseline_form_defaults(
+    session: IntakeSession, project_root: Path
+) -> BaselineFormDefaults | None:
+    """Preselection for the keyless form; None when the product does not know the answer column.
+
+    The answer column decides what the model learns, so it is never taken from column
+    position. In priority order:
+
+    1. a built-in demo sample: its column meanings are product facts;
+    2. the baseline analysis this same form produced earlier: reopening a task shows
+       what is applied instead of offering to replace it with another column;
+    3. nothing: for any other data the business owner chooses explicitly.
+
+    The time partition and the instruction of the applied baseline come back with the
+    mapping they belong to: a regeneration on a reopened task cannot drop them unseen.
+    """
+    recipe = _applied_baseline_recipe(session)
+    applied = applied_baseline_mapping(session)
+    demo = demo_baseline_fields(session.source.digest, list(session.source.columns), project_root)
+    temporal: dict[str, str] | None = None
+    instruction: str | None = None
+    if demo is not None:
+        mapping: ColumnMapping = {
+            "target": demo["target"],
+            "groups": demo["groups"],
+            "excluded": demo["excluded"],
+        }
+        source: Literal["demo", "applied_baseline"] = "demo"
+    elif applied is not None:
+        mapping = applied
+        source = "applied_baseline"
+    else:
+        return None
+    # A demo task can carry a baseline that was generated from the demo preselection itself:
+    # the form then shows what is applied, whatever `source` says.
+    matches_applied = recipe is not None and applied is not None and mapping == applied
+    if matches_applied and recipe is not None:
+        temporal = recipe.temporal_split.model_dump() if recipe.temporal_split else None
+        instruction = recipe.instruction
+    return {
+        "target": mapping["target"],
+        "groups": mapping["groups"],
+        "excluded": mapping["excluded"],
+        "source": source,
+        "matches_applied": matches_applied,
+        "temporal": temporal,
+        "instruction": instruction,
+    }
+
+
+class BaselineFormView(TypedDict):
+    """What the captions above the keyless form may state on one run of the page.
+
+    `analysis` relates the selection the form shows to the baseline applied earlier:
+    "applied" when the form shows that baseline's own columns, "demo_differs" when it
+    shows the preselection of a built-in sample while the task carries another baseline,
+    "unrelated" for anything else, including a task without a baseline.
+    `shows_preselection` is True while the form shows the preselection of its data.
+    """
+
+    analysis: Literal["applied", "demo_differs", "unrelated"]
+    shows_preselection: bool
+
+
+def _preselection(defaults: BaselineFormDefaults | None) -> ColumnMapping | None:
+    """The columns a form that opens now shows for this task."""
+    if defaults is None:
+        return None
+    return {
+        "target": defaults["target"],
+        "groups": defaults["groups"],
+        "excluded": defaults["excluded"],
+    }
+
+
+def _same_mapping(first: ColumnMapping, second: ColumnMapping) -> bool:
+    """Two selections are the same when they name the same columns, whatever the list order."""
+    return (
+        first["target"] == second["target"]
+        and sorted(first["groups"]) == sorted(second["groups"])
+        and sorted(first["excluded"]) == sorted(second["excluded"])
+    )
+
+
+def baseline_form_view(
+    session: IntakeSession, project_root: Path, shown: ColumnMapping | None
+) -> BaselineFormView:
+    """Relate the selection the form shows on this run to the preselection and to what is applied.
+
+    The widgets of an open page keep the selection their user made, so a prefilled form
+    does not stay prefilled. `shown` is what the widgets hold on this run, or None on the
+    run that creates them, when the form shows the preselection. A caption about the
+    columns holds only for the selection the form shows.
+    """
+    defaults = baseline_form_defaults(session, project_root)
+    preselection = _preselection(defaults)
+    displayed = preselection if shown is None else shown
+    shows_preselection = preselection is not None and (
+        shown is None or _same_mapping(shown, preselection)
+    )
+    applied = applied_baseline_mapping(session)
+    analysis: Literal["applied", "demo_differs", "unrelated"]
+    if displayed is not None and applied is not None and _same_mapping(displayed, applied):
+        analysis = "applied"
+    elif (
+        shows_preselection
+        and defaults is not None
+        and defaults["source"] == "demo"
+        and applied is not None
+    ):
+        analysis = "demo_differs"
+    else:
+        analysis = "unrelated"
+    return {"analysis": analysis, "shows_preselection": shows_preselection}
 
 
 def _require_time_values(session: IntakeSession, policy: TemporalSplitPolicy) -> None:

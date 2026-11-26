@@ -10,14 +10,14 @@ import sys
 from pathlib import Path
 
 from src.workbench.intake_service import IntakeService
-from tests.unit.test_data_intake import CSV, analysis
+from tests.unit.test_data_intake import CSV, RICH_CSV, analysis
 
 CLI = Path(__file__).resolve().parents[2] / "scripts/data_intake.py"
 
 
-def _store(tmp_path):
+def _store(tmp_path, content=CSV):
     service = IntakeService(tmp_path / "intake")
-    session = service.create("根据客户首次描述预测类别", "工单.csv", CSV)
+    session = service.create("根据客户首次描述预测类别", "工单.csv", content)
     session = service.apply_analysis(session, analysis())
     return service, session
 
@@ -79,6 +79,45 @@ def test_contrast_cli_mismatch_is_reported_and_confirm_hint_is_honest(tmp_path):
 
 def test_contrast_cli_two_verified_rounds_reach_second_round_standard(tmp_path):
     """连胜口径如实:一轮对还差一轮、二连对达标、三轮起附连胜句,confirm 同步。"""
+    service, session = _store(tmp_path, RICH_CSV)
+    targets = _targets(service, session.session_id)
+    outputs = []
+    questions = []
+    for _ in range(3):
+        started = invoke(
+            service, "contrast-check", session.session_id, "--revision", session.revision
+        )
+        assert started.returncode == 0, started.stderr
+        pending = json.loads(started.stdout)
+        # The sample holds eight questions: "several different questions" holds for this data.
+        questions.append(frozenset(item["row_id"] for item in pending["items"]))
+        answers = [f"{item['row_id']}={targets[item['row_id']]}" for item in pending["items"]]
+        args = ["contrast-check-submit", session.session_id, "--check-id", pending["check_id"]]
+        for answer in answers:
+            args += ["--answer", answer]
+        outputs.append(invoke(service, *args))
+    assert len(set(questions)) == 3
+    first, second, third = outputs
+    assert first.returncode == 0 and second.returncode == 0, second.stderr
+    assert json.loads(first.stdout)["verdict"] == "verified"
+    assert json.loads(second.stdout)["verdict"] == "verified"
+    assert json.loads(third.stdout)["verdict"] == "verified"
+    assert "已连续 1 轮" in first.stderr
+    assert "还需再连续配对正确一轮（二连对）才算真正看清" in first.stderr
+    assert "二连对达标" in second.stderr
+    # 三档连胜:三轮起在达标句后追加与页面同源的连胜句,不止塌缩成「二连对达标」
+    assert "已连续 3 轮配对正确（二连对达标）" in third.stderr
+    assert "对比核验3轮连胜：转换的业务含义经多组不同题目反复配对核对" in third.stderr
+    assert "题目相同" not in third.stderr and "无法换题" not in third.stderr
+
+    confirmed = invoke(service, "confirm", session.session_id, "--revision", session.revision)
+    assert confirmed.returncode == 0, confirmed.stderr
+    assert "对比核验：已连续 3 轮配对正确（二连对达标）" in confirmed.stderr
+    assert "对比核验3轮连胜" in confirmed.stderr
+
+
+def test_contrast_cli_says_when_every_round_asked_the_same_question(tmp_path):
+    """两行样例只有一道题(演示样例即如此):三轮同题不写成「多组不同题目」。"""
     service, session = _store(tmp_path)
     targets = _targets(service, session.session_id)
     outputs = []
@@ -94,21 +133,75 @@ def test_contrast_cli_two_verified_rounds_reach_second_round_standard(tmp_path):
             args += ["--answer", answer]
         outputs.append(invoke(service, *args))
     first, second, third = outputs
-    assert first.returncode == 0 and second.returncode == 0, second.stderr
-    assert json.loads(first.stdout)["verdict"] == "verified"
-    assert json.loads(second.stdout)["verdict"] == "verified"
-    assert json.loads(third.stdout)["verdict"] == "verified"
-    assert "已连续 1 轮" in first.stderr
+    assert all(output.returncode == 0 for output in outputs)
+    # The pinned sentences stay; the qualifier follows each of them.
     assert "还需再连续配对正确一轮（二连对）才算真正看清" in first.stderr
+    assert "答案不同的输入只有两条，下一组题会与这一组相同（无法换题）" in first.stderr
     assert "二连对达标" in second.stderr
-    # 三档连胜:三轮起在达标句后追加与页面同源的连胜句,不止塌缩成「二连对达标」
+    assert "这 2 轮题目相同；不能排除第一次是碰巧蒙对" in second.stderr
     assert "已连续 3 轮配对正确（二连对达标）" in third.stderr
-    assert "对比核验3轮连胜：转换的业务含义经多组不同题目反复配对核对" in third.stderr
+    assert "对比核验3轮连胜：样例中答案不同的输入只有两条，这 3 轮题目相同" in third.stderr
+    assert "多组不同题目" not in third.stderr
 
     confirmed = invoke(service, "confirm", session.session_id, "--revision", session.revision)
     assert confirmed.returncode == 0, confirmed.stderr
-    assert "对比核验：已连续 3 轮配对正确（二连对达标）" in confirmed.stderr
-    assert "对比核验3轮连胜" in confirmed.stderr
+    assert "对比核验3轮连胜：样例中答案不同的输入只有两条，这 3 轮题目相同" in confirmed.stderr
+
+
+def test_contrast_cli_confirm_after_a_mismatch_also_says_the_question_will_repeat(tmp_path):
+    """The page's mismatch banner names a one-question sample; the CLI line agrees."""
+    service, session = _store(tmp_path)
+    started = invoke(service, "contrast-check", session.session_id, "--revision", session.revision)
+    assert started.returncode == 0, started.stderr
+    pending = json.loads(started.stdout)
+    targets = _targets(service, session.session_id)
+    first, second = (item["row_id"] for item in pending["items"])
+    swapped = {first: targets[second], second: targets[first]}
+    submitted = invoke(
+        service,
+        "contrast-check-submit",
+        session.session_id,
+        "--check-id",
+        pending["check_id"],
+        "--answer",
+        f"{first}={swapped[first]}",
+        "--answer",
+        f"{second}={swapped[second]}",
+    )
+    assert submitted.returncode == 0, submitted.stderr
+    assert json.loads(submitted.stdout)["verdict"] == "mismatch"
+    assert "答案不同的输入只有两条，下一组题会与这一组相同（无法换题）" in submitted.stderr
+    shown = "刚配错的那一轮已显示正确答案，重复这道题配对正确不能说明已看清含义"
+    assert shown in submitted.stderr, "the wrong round printed its correct answers"
+    assert "之前答对是碰巧蒙对" not in submitted.stderr, "no round was answered correctly"
+
+    confirmed = invoke(service, "confirm", session.session_id, "--revision", session.revision)
+    assert confirmed.returncode == 0, confirmed.stderr
+    assert "对比核验：最近一次配对错误" in confirmed.stderr
+    assert "答案不同的输入只有两条，下一组题会与这一组相同（无法换题）" in confirmed.stderr, (
+        "a retry can only repeat the question: the CLI must not imply otherwise"
+    )
+    assert shown in confirmed.stderr and "之前答对是碰巧蒙对" not in confirmed.stderr
+
+
+def test_contrast_cli_confirm_after_one_round_says_the_retry_will_repeat(tmp_path):
+    """`confirm` after a single correct round carries the note of a one-question sample."""
+    service, session = _store(tmp_path)
+    started = invoke(service, "contrast-check", session.session_id, "--revision", session.revision)
+    assert started.returncode == 0, started.stderr
+    pending = json.loads(started.stdout)
+    targets = _targets(service, session.session_id)
+    args = ["contrast-check-submit", session.session_id, "--check-id", pending["check_id"]]
+    for item in pending["items"]:
+        args += ["--answer", f"{item['row_id']}={targets[item['row_id']]}"]
+    assert invoke(service, *args).returncode == 0
+
+    confirmed = invoke(service, "confirm", session.session_id, "--revision", session.revision)
+    assert confirmed.returncode == 0, confirmed.stderr
+    assert "还需再连续配对正确一轮（二连对）才算真正看清" in confirmed.stderr
+    assert "答案不同的输入只有两条，下一组题会与这一组相同（无法换题）" in confirmed.stderr, (
+        "the one-round line of confirm must not imply that the next round changes the question"
+    )
 
 
 def test_contrast_cli_confirm_without_check_suggests_contrast_check_first(tmp_path):

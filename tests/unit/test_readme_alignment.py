@@ -128,6 +128,92 @@ def test_contrast_cli_docs_pinned():
     assert "自动失效" in section, "失效规则必须写明"
 
 
+def test_contrast_question_pool_docs_pinned():
+    """The docs state when a pairing round repeats a question and how the wording changes then."""
+    section = _section(
+        AGENT_SETUP.read_text(encoding="utf-8"),
+        "## 语义安全层",
+        "### 盲标核验的完整 CLI 用法",
+    )
+    assert "a question repeats only once all of them are used" in section
+    assert "the built-in demo sample is one" in section, "the demo sample has a single question"
+    assert "「题目会重复」" in section and "「提高置信度」" in section
+    assert "`contrast_question_note`" in section, "the note has a single source"
+    assert "the correct answers of that round are on record" in section, (
+        "after a wrong round a repeat follows the answers the user has already seen"
+    )
+    assert "how many rounds repeated one" in section, (
+        "a streak that mixed new and repeated questions must not read as all-new"
+    )
+    for field in ("`question_pool`", "`unused_questions`", "`distinct_questions`"):
+        assert field in section, "the counts behind the wording must be named"
+
+
+def test_keyless_form_preselection_docs_pinned():
+    """The docs state what the keyless form may preselect and what a reopened task brings back."""
+    section = _section(
+        AGENT_SETUP.read_text(encoding="utf-8"),
+        "## 从样例继续到全量数据",
+        "### 多份资料一起分析",
+    )
+    assert "never takes the answer column from column position" in section
+    assert "`baseline_form_defaults`" in section and "`demo_baseline_fields`" in section, (
+        "the single source of the preselection must be named"
+    )
+    assert "matched by content digest" in section, "a shared file name is not a demo"
+    assert "brings back the whole applied baseline" in section
+    assert "「取消勾选后重新生成会去掉时间分区」" in section, (
+        "the consequence of unticking is stated"
+    )
+    assert "「无法原样带回；重新生成会去掉时间分区」" in section, (
+        "a partition the form cannot show is announced, not dropped silently"
+    )
+    assert "composes a fresh draft for the new columns" in section, (
+        "the instruction of other columns must not be restored over a changed selection"
+    )
+    assert (
+        "与下面的预选不同」 with the consequence of regenerating from the preselection" in section
+    ), "a demo preselection shown over another applied mapping must be announced"
+    assert "a default outside a list's options would stop the page" in section, (
+        "the reason the preselection is filtered to the options is stated"
+    )
+    assert "starts unticked and the page says so at once" in section, (
+        "a partition the form cannot show is announced before anything is generated"
+    )
+    assert "generated from the untouched preselection" in section, (
+        "the first-run path of the demo shows the applied mapping: nothing differs there"
+    )
+    assert "the instruction is composed again for the preselection" in section, (
+        "the differing caption says what the preselection does not carry over"
+    )
+    assert "the box is built again — ticked, with the partition's fields" in section, (
+        "an untick that comes from the dropdown is not read as the user's untick"
+    )
+    assert "「与当前方案不同」 with 「重新生成会按表单当前的选择替换时间分区」" in section, (
+        "changed time fields are announced as replacing the plan's partition"
+    )
+    assert "但表单没有勾选它" in section, "an untick by the user is stated with its consequence"
+    assert "the instruction that was applied" in section, (
+        "the draft of the applied selection is the instruction that was applied"
+    )
+    assert "A form built again shows what it showed last" in section, (
+        "the rule behind giving a rebuilt widget its last shown value is stated"
+    )
+    assert "A caption holds only for what the form shows on the run" in section, (
+        "the captions follow the widgets of an open page, not only the preselection"
+    )
+    assert "`baseline_form_view`" in section and "`held_selection`" in section, (
+        "what relates the shown selection to the preselection must be named"
+    )
+    assert "not by the order of a list" in section, "a selection is read by its columns"
+    assert (
+        "「表单当前的选择与内置示例的预选不同」" in section and "「恢复内置示例的预选」" in section
+    ), "leaving the preselection is announced together with the way back"
+    assert "the browser sends the values of a rendered widget back" in section, (
+        "the reason the form is restored with new keys, not by deleting old ones, is stated"
+    )
+
+
 def test_next_action_tail_docs_pinned():
     """stderr 尾行人话对照钉死:枚举保留+人话翻译+单一来源+未知态不编造。"""
     section = _section(

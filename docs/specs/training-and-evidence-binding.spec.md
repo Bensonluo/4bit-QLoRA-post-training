@@ -21,3 +21,5 @@
 最终验收读取数据库时核对行身份和版本与快照一致，并在占用留出题之前再次核对记录和预检时冻结内容。损坏或错绑的记录不能执行或占用留出题。
 
 领域评测样本仅将布尔 false 计为错误；未知状态单独展示并保留原始状态。输入和模型输出按文本展示，筛选结果未全部显示时说明范围。
+
+2026-11-26. The keyless basic-analysis form (no agent service, no key) opens with the built-in sample's field notes preselected, and its captions name the selection its widgets hold. A changed selection is announced as changed; the restore button gives every widget of the form a new key, which is what makes the way back hold in a browser. A task reopened after a baseline was applied brings back the applied field selection, instruction draft and time partition; the draft of the applied selection is the instruction that was applied, and any other selection composes its own. A form built again — after another page or view was shown — shows what it showed last, and the page says what the next generation does to the partition the plan holds. The pairing check prefers a question that no completed round of the current preview has used and repeats one only once the pool is used; a round that can only repeat says so instead of promising more confidence.

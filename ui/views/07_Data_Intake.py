@@ -7,6 +7,7 @@ import sqlite3
 import sys
 from dataclasses import asdict
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
@@ -43,6 +44,9 @@ from ui.components.agent_settings import render_agent_settings
 from ui.components.task_state import preparation_progress
 from ui.config import PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit, action_upload
+
+if TYPE_CHECKING:
+    from src.workbench.baseline_analysis import ColumnMapping
 
 st.set_page_config(page_title="目标与数据 — TuneSmith", page_icon="🧩", layout="wide")
 read_only_options = {"read_only": True} if DISPLAY_ONLY else {}
@@ -85,6 +89,68 @@ def show_temporal_policy(
     st.caption(
         "信息可得时间不晚于预测时间，预测时间早于标签窗口结束。训练/验证标签必须在下一分区起点前成熟；跨界或截至观察期仍未成熟的行保留排除，不随机补数，不补伪标签。"
     )
+
+
+def column_signature(target: str, groups: list[str], excluded: list[str]) -> str:
+    """Identity of one field selection of the keyless form; a change recomposes the draft."""
+    return f"{target}|{'+'.join(sorted(groups))}|-{','.join(sorted(excluded))}"
+
+
+def restored_index(options: list[str], column: str | None) -> int:
+    """Position of a column brought back from the applied analysis; 0 when it is not offered."""
+    return options.index(column) if column and column in options else 0
+
+
+def offered(options: list[str], wanted: list[str]) -> list[str]:
+    """The preselected columns a dropdown may carry.
+
+    Streamlit checks a default against the options on every rerun, so a prefilled column
+    that has just been picked as the answer must leave the default of the same rerun.
+    """
+    return [column for column in wanted if column in options]
+
+
+RESTORE_LABEL = "恢复内置示例的预选"
+
+
+def form_key(name: str, session_id: str) -> str:
+    """The session key of one widget of the keyless form.
+
+    The key carries a generation number: 「恢复内置示例的预选」 moves the whole form to
+    its next generation, and a widget with a new key is built again from its default.
+    The new keys are what makes the restore hold: a browser keeps the value it shows
+    for a widget whose key did not change and sends it back with the next rerun. A
+    restore that only reran the page showed the prefill caption above a list that
+    still lacked its column.
+    """
+    generation = st.session_state.get(f"baseline_generation_{session_id}", 0)
+    return f"baseline_{name}_{session_id}_{generation}"
+
+
+def held_selection(session_id: str, columns: list[str]) -> ColumnMapping | None:
+    """The selection the keyless form's widgets hold on this run; None on the run that creates them.
+
+    After that run the form shows what its widgets hold, which may be their user's own
+    choice rather than the preselection, so the captions above speak about this selection.
+    The lists are read as their dropdowns show them: the answer column leaves the group
+    list, and both leave the excluded list. A dropdown drops a stored column the run it
+    leaves the options, and it does so when the dropdown is created — later than this.
+    """
+    target = st.session_state.get(form_key("target", session_id))
+    if target not in columns:
+        return None
+    others = [column for column in columns if column != target]
+    groups = [
+        column
+        for column in st.session_state.get(form_key("groups", session_id), [])
+        if column in others
+    ]
+    excluded = [
+        column
+        for column in st.session_state.get(form_key("exclude", session_id), [])
+        if column in others and column not in groups
+    ]
+    return {"target": target, "groups": groups, "excluded": excluded}
 
 
 def preview_answer(row) -> str:
@@ -1813,7 +1879,7 @@ if session.preview:
         )
         # 连胜三档词汇与 CLI 同源(contrast_streak_banner):还差一轮/二连对/N 轮连胜,
         # 页面横幅与 CLI stderr 不各说各话。
-        from src.workbench.intake_service import contrast_streak_banner
+        from src.workbench.intake_service import contrast_question_note, contrast_streak_banner
 
         banner = contrast_streak_banner(contrast)
         if banner:
@@ -1828,10 +1894,16 @@ if session.preview:
             render_contrast_round()
         if verified_streak >= 2:
             # 二连对后核验已达标;第三轮起只是自愿加练,不强制——文案必须与行为一致。
-            with st.expander(f"可选：继续第 {verified_streak + 1} 轮对比核验提高置信度（不强制）"):
-                st.caption(
-                    "核验已达标，不需要再核验；多配一轮只是自愿加练——碰巧连续蒙对的概率会越来越低。"
-                )
+            # 样例的题已用尽时下一轮只能重复旧题:不承诺「提高置信度」,如实说明(contrast_question_note)。
+            note = contrast_question_note(contrast)
+            promise = (
+                f"可选：继续第 {verified_streak + 1} 轮对比核验（题目会重复，不强制）"
+                if note
+                else f"可选：继续第 {verified_streak + 1} 轮对比核验提高置信度（不强制）"
+            )
+            with st.expander(promise):
+                reason = note or "多配一轮只是自愿加练——碰巧连续蒙对的概率会越来越低。"
+                st.caption(f"核验已达标，不需要再核验；{reason}")
                 render_contrast_round()
         accepted = st.checkbox(
             "已核对预览：输入是模型实际可获得的信息，答案与我希望模型学会的目标一致。",
@@ -2501,34 +2573,149 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
         with st.expander("没有 Agent 服务？用基础分析开始（产品内置判断，无需任何密钥）"):
             st.caption(
                 "基础分析只依据你的字段选择和数据事实生成方案：不判断业务含义，"
-                "之后仍需在真实预览里逐行核对；需要多源组合、时间分区或业务问答时再配置 Agent。"
+                "之后仍需在真实预览里逐行核对；需要多源组合或业务问答时再配置 Agent。"
+            )
+            from src.workbench.baseline_analysis import (
+                applied_baseline_answer,
+                applied_baseline_instruction,
+                applied_baseline_mapping,
+                baseline_form_defaults,
+                baseline_form_view,
+            )
+
+            # The answer column decides what the model learns, so it is never taken from
+            # column position (the first column of a real business table is usually a row
+            # id). The form preselects only what the product already knows: the column
+            # meanings of a built-in demo sample, or the baseline analysis this same form
+            # produced earlier. Anything else is the business owner's explicit choice.
+            baseline_columns = list(session.source.columns)
+            baseline_defaults = baseline_form_defaults(session, PROJECT_ROOT)
+            # A form built again shows what it showed last. Streamlit drops the state of a
+            # widget that a run does not create — another page or view was shown, no column
+            # was a model input, an untick hid the time fields — and its key is absent until
+            # it is created again. A widget whose key is absent is therefore given back its
+            # last shown value before it is created. That value also replaces what a browser
+            # still shows for the widget and would send back one rerun later; from defaults
+            # alone, the captions spoke about the preselection for that rerun, the draft
+            # came back empty, and 「生成」 applied a selection the form no longer showed.
+            shown_key = f"baseline_shown_{session.session_id}"
+            shown = st.session_state.get(shown_key) or {}
+            rendered: list[str] = []
+            for name, value in shown.items():
+                widget_key = form_key(name, session.session_id)
+                if widget_key not in st.session_state:
+                    st.session_state[widget_key] = value
+            # The widgets of an open page keep the selection their user made, so the form can
+            # show another selection than its preselection. The captions speak about what
+            # the form shows on this run, not only about what it was prefilled with.
+            form_view = baseline_form_view(
+                session, PROJECT_ROOT, held_selection(session.session_id, baseline_columns)
             )
             if session.analysis is not None:
-                st.caption(
-                    "当前已有一份基础分析：调整字段重新生成会替换它，此前的预览确认与对比核验随之失效。"
-                )
+                replaced = "此前的预览确认与对比核验随之失效。"
+                if form_view["analysis"] == "applied":
+                    # Also a demo task whose analysis came from the untouched demo preselection,
+                    # and an open page right after a generation from a changed selection.
+                    st.caption(
+                        f"当前已有一份基础分析，表单已按它预选字段：调整字段重新生成会替换它，{replaced}"
+                    )
+                elif form_view["analysis"] == "demo_differs":
+                    # The built-in example decides the columns of its own sample, so the form
+                    # shows that mapping while the task carries another one. The instruction
+                    # of that analysis belongs to those other columns: it is not what the
+                    # draft below starts from.
+                    st.caption(
+                        f"当前已有一份基础分析（答案列是「{applied_baseline_answer(session)}」），"
+                        "与下面的预选不同："
+                        "下面的表单按内置示例的字段说明预选，任务指令也会按预选重新组装。"
+                        f"按预选重新生成会替换当前分析，{replaced}"
+                    )
+                else:
+                    st.caption(f"当前已有一份基础分析：调整字段重新生成会替换它，{replaced}")
+            restore_preselection = False
+            if baseline_defaults and baseline_defaults["source"] == "demo":
+                demo_inputs = [
+                    column
+                    for column in baseline_columns
+                    if column != baseline_defaults["target"]
+                    and column not in baseline_defaults["groups"]
+                    and column not in baseline_defaults["excluded"]
+                ]
+                kept_out = len(baseline_columns) > 1 + len(demo_inputs)
+                excluded = baseline_defaults["excluded"]
+                if form_view["shows_preselection"]:
+                    st.caption(
+                        "已按内置示例的字段说明预选（示例由产品自带，字段含义是已知事实）："
+                        f"答案是「{baseline_defaults['target']}」，模型输入是「{'、'.join(demo_inputs)}」"
+                        + ("；其余字段不作为模型输入。" if kept_out else "。")
+                        + "可直接生成，也可改选后再生成。"
+                    )
+                elif form_view["analysis"] != "applied":
+                    # A dropdown drops a stored column the moment it leaves its options, so
+                    # picking the excluded column as the answer and going back leaves it in
+                    # no list. Nobody chose that: the page says so and offers the way back.
+                    st.caption(
+                        "表单当前的选择与内置示例的预选不同。预选是："
+                        f"答案是「{baseline_defaults['target']}」，模型输入是「{'、'.join(demo_inputs)}」"
+                        + (f"，「{'、'.join(excluded)}」不作为模型输入。" if excluded else "。")
+                        + f"点「{RESTORE_LABEL}」可回到它。"
+                    )
+                    restore_preselection = True
+                if restore_preselection and action_button(
+                    RESTORE_LABEL,
+                    key=f"baseline_restore_{session.session_id}",
+                    help="把答案列、分组字段、排除字段和任务指令恢复成内置示例的预选",
+                ):
+                    # Every widget of the form gets a new key, so each is prefilled again.
+                    generation_key = f"baseline_generation_{session.session_id}"
+                    st.session_state[generation_key] = st.session_state.get(generation_key, 0) + 1
+                    # What the form showed so far is not what it shows after the restore.
+                    if shown_key in st.session_state:
+                        del st.session_state[shown_key]
+                    st.rerun()
             baseline_target = st.selectbox(
                 "答案列（模型要预测的字段）",
-                list(session.source.columns),
-                key=f"baseline_target_{session.session_id}",
+                baseline_columns,
+                index=(
+                    baseline_columns.index(baseline_defaults["target"])
+                    if baseline_defaults
+                    else None
+                ),
+                key=form_key("target", session.session_id),
+                placeholder="请选择模型要输出的那一列",
             )
+            rendered = [*rendered, "target"]
+            if not baseline_target:
+                st.caption(
+                    "答案列决定模型学什么：请选模型应当输出的那一列（不是行号）。"
+                    "其余字段默认都作为模型输入，选出答案列后可在下方排除。"
+                )
+            prefilled = baseline_defaults if baseline_defaults else {}
+            group_options = [column for column in baseline_columns if column != baseline_target]
             baseline_groups = st.multiselect(
                 "业务分组字段（同一客户/会话/对象多行时选择，防泄漏；可留空）",
-                [column for column in session.source.columns if column != baseline_target],
-                key=f"baseline_groups_{session.session_id}",
+                group_options,
+                default=offered(group_options, prefilled.get("groups", [])),
+                key=form_key("groups", session.session_id),
+                disabled=not baseline_target,
             )
+            rendered = [*rendered, "groups"]
+            exclude_options = [
+                column
+                for column in baseline_columns
+                if column != baseline_target and column not in baseline_groups
+            ]
             baseline_exclude = st.multiselect(
                 "排除字段（不作为模型输入；可留空）",
-                [
-                    column
-                    for column in session.source.columns
-                    if column != baseline_target and column not in baseline_groups
-                ],
-                key=f"baseline_exclude_{session.session_id}",
+                exclude_options,
+                default=offered(exclude_options, prefilled.get("excluded", [])),
+                key=form_key("exclude", session.session_id),
+                disabled=not baseline_target,
             )
+            rendered = [*rendered, "exclude"]
             baseline_input_columns = [
                 column
-                for column in session.source.columns
+                for column in baseline_columns
                 if column != baseline_target
                 and column not in baseline_groups
                 and column not in baseline_exclude
@@ -2557,15 +2744,30 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                     )
                     # 草稿刷新规则:字段选择变化即重写草稿;用户编辑过(选择未变)则保留。
                     # 不能用 value=——它只在组件首次创建时生效,改列后草稿会残留旧列内容。
-                    instruction_key = f"baseline_instruction_{session.session_id}"
-                    signature_key = f"baseline_instruction_sig_{session.session_id}"
-                    signature = (
-                        f"{baseline_target}|{'+'.join(sorted(baseline_groups))}"
-                        f"|-{','.join(sorted(baseline_exclude))}"
-                    )
+                    instruction_key = form_key("instruction", session.session_id)
+                    signature_key = form_key("instruction_sig", session.session_id)
+                    signature = column_signature(baseline_target, baseline_groups, baseline_exclude)
                     if st.session_state.get(signature_key) != signature:
                         st.session_state[signature_key] = signature
-                        st.session_state[instruction_key] = compose_instruction(
+                        # The draft of the selection that is applied is the instruction that
+                        # is applied, whichever columns the form was prefilled with: a
+                        # reopened task never reverts an edit to the composed text, and the
+                        # preselection of a built-in sample does not push the edit out when
+                        # its user navigates to the applied columns. Any other selection
+                        # composes its own draft.
+                        applied_columns = applied_baseline_mapping(session)
+                        is_applied_selection = applied_columns is not None and (
+                            signature
+                            == column_signature(
+                                applied_columns["target"],
+                                applied_columns["groups"],
+                                applied_columns["excluded"],
+                            )
+                        )
+                        applied_draft = (
+                            applied_baseline_instruction(session) if is_applied_selection else None
+                        )
+                        st.session_state[instruction_key] = applied_draft or compose_instruction(
                             session.goal, baseline_target, baseline_input_columns, inference
                         )
                     st.text_area(
@@ -2573,10 +2775,41 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         key=instruction_key,
                         height=120,
                     )
+                    rendered = [*rendered, "instruction"]
+            # A reopened task brings back the applied time partition with its columns: without
+            # it, regenerating after another edit dropped the partition (hence the leakage
+            # protection) without a word. Nothing can be shown while the answer column is
+            # one of the three time fields: the time dropdowns never offer the answer column.
+            applied_temporal = baseline_defaults["temporal"] if baseline_defaults else None
+            unshowable_temporal = applied_temporal is not None and baseline_target in {
+                applied_temporal["available_at_column"],
+                applied_temporal["prediction_at_column"],
+                applied_temporal["label_end_at_column"],
+            }
+            restored_temporal = None if unshowable_temporal else applied_temporal
+            # The box of a partition the form cannot show is another widget. An untick that
+            # comes from the answer column being one of its time fields is therefore not
+            # read as the user's untick: once the answer column moves off, the box is built
+            # again — ticked, with the partition's fields. It used to stay unticked, and
+            # 「生成」 dropped a partition nobody had unticked.
+            temporal_widget = "unshown_partition" if unshowable_temporal else "temporal"
             baseline_temporal = st.checkbox(
                 "按时间分区切分（预测未来结果的任务需要，防止把未来信息泄漏进训练）",
-                key=f"baseline_temporal_{session.session_id}",
+                value=restored_temporal is not None,
+                key=form_key(temporal_widget, session.session_id),
+                disabled=not baseline_target,
             )
+            rendered = [*rendered, temporal_widget]
+            if unshowable_temporal and not baseline_temporal:
+                st.caption(
+                    f"当前方案按时间分区切分，但答案列「{baseline_target}」也是它的时间字段，"
+                    "页面的时间字段下拉不提供答案列，无法原样带回；重新生成会去掉时间分区。"
+                )
+            elif applied_temporal is not None and not unshowable_temporal and not baseline_temporal:
+                st.caption(
+                    "当前方案按时间分区切分，但表单没有勾选它：重新生成会去掉时间分区。"
+                    "要保留，请重新勾选，并核对其后出现的时间字段与边界。"
+                )
             temporal_policy = None
             if baseline_temporal:
                 st.caption(
@@ -2595,37 +2828,88 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                     available_column = st.selectbox(
                         "信息实际可获得时间字段（每行全部输入最晚可得知的时间）",
                         available_options,
-                        key=f"baseline_available_at_{session.session_id}",
+                        index=restored_index(
+                            available_options,
+                            restored_temporal and restored_temporal["available_at_column"],
+                        ),
+                        key=form_key("available_at", session.session_id),
                     )
+                    prediction_options = [
+                        column for column in available_options if column != available_column
+                    ]
                     prediction_column = st.selectbox(
                         "作出预测时间字段（业务实际下单/决策的时间）",
-                        [column for column in available_options if column != available_column],
-                        key=f"baseline_prediction_at_{session.session_id}",
+                        prediction_options,
+                        index=restored_index(
+                            prediction_options,
+                            restored_temporal and restored_temporal["prediction_at_column"],
+                        ),
+                        key=form_key("prediction_at", session.session_id),
                     )
+                    label_end_options = [
+                        column
+                        for column in available_options
+                        if column not in {available_column, prediction_column}
+                    ]
                     label_end_column = st.selectbox(
                         "标签窗口结束时间字段（仅用于分区，不会作为模型输入）",
-                        [
-                            column
-                            for column in available_options
-                            if column not in {available_column, prediction_column}
-                        ],
-                        key=f"baseline_label_end_at_{session.session_id}",
+                        label_end_options,
+                        index=restored_index(
+                            label_end_options,
+                            restored_temporal and restored_temporal["label_end_at_column"],
+                        ),
+                        key=form_key("label_end_at", session.session_id),
                     )
                     validation_start = st.text_input(
                         "验证起点（含时区 ISO 时间）",
+                        value=restored_temporal["validation_start"] if restored_temporal else "",
                         placeholder="2026-02-01T00:00:00Z",
-                        key=f"baseline_validation_start_{session.session_id}",
+                        key=form_key("validation_start", session.session_id),
                     )
                     test_start = st.text_input(
                         "测试起点（含时区 ISO 时间）",
+                        value=restored_temporal["test_start"] if restored_temporal else "",
                         placeholder="2026-03-01T00:00:00Z",
-                        key=f"baseline_test_start_{session.session_id}",
+                        key=form_key("test_start", session.session_id),
                     )
                     observation_end = st.text_input(
                         "观察截止（含时区 ISO 时间）",
+                        value=restored_temporal["observation_end"] if restored_temporal else "",
                         placeholder="2026-04-01T00:00:00Z",
-                        key=f"baseline_observation_end_{session.session_id}",
+                        key=form_key("observation_end", session.session_id),
                     )
+                    rendered = [
+                        *rendered,
+                        "available_at",
+                        "prediction_at",
+                        "label_end_at",
+                        "validation_start",
+                        "test_start",
+                        "observation_end",
+                    ]
+                    shown_policy = {
+                        "available_at_column": available_column,
+                        "prediction_at_column": prediction_column,
+                        "label_end_at_column": label_end_column,
+                        "validation_start": validation_start.strip(),
+                        "test_start": test_start.strip(),
+                        "observation_end": observation_end.strip(),
+                    }
+                    if applied_temporal is not None:
+                        # 「已按当前方案填入」 holds only while the six fields still show the
+                        # applied plan. After a change — also fields filled while the plan
+                        # itself cannot be shown — the page says that the next 「生成」
+                        # replaces the plan with what the form shows now.
+                        if shown_policy == applied_temporal:
+                            st.caption(
+                                "当前方案按时间分区切分：时间字段与边界已按当前方案填入；"
+                                "取消勾选后重新生成会去掉时间分区。"
+                            )
+                        else:
+                            st.caption(
+                                "当前方案按时间分区切分；表单里的时间字段或边界与当前方案不同，"
+                                "重新生成会按表单当前的选择替换时间分区。"
+                            )
                     # 边界就地校验：与服务/物化同一套 parse_timestamp 规则，
                     # 输入期即可看到哪个边界错，而不是点击后才收到原始报错。
                     from src.workbench.temporal_split import parse_timestamp
@@ -2653,14 +2937,13 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                     for message in boundary_errors:
                         st.error(message)
                     if label_end_column and not boundary_errors and len(parsed_boundaries) == 3:
-                        temporal_policy = {
-                            "available_at_column": available_column,
-                            "prediction_at_column": prediction_column,
-                            "label_end_at_column": label_end_column,
-                            "validation_start": validation_start.strip(),
-                            "test_start": test_start.strip(),
-                            "observation_end": observation_end.strip(),
-                        }
+                        temporal_policy = shown_policy
+            # Kept before the button, so that a change and 「生成」 arriving in one rerun
+            # are noted even when the page is left before it reruns after the generation.
+            st.session_state[shown_key] = {
+                **shown,
+                **{name: st.session_state[form_key(name, session.session_id)] for name in rendered},
+            }
             if action_button(
                 "生成基础分析并预览",
                 key=f"baseline_apply_{session.session_id}",
@@ -2675,7 +2958,7 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         from src.workbench.baseline_analysis import propose_baseline_analysis
 
                         edited_instruction = st.session_state.get(
-                            f"baseline_instruction_{session.session_id}"
+                            form_key("instruction", session.session_id)
                         )
                         session = service.apply_analysis(
                             session,
