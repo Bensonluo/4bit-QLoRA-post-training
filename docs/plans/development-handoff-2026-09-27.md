@@ -4738,3 +4738,19 @@ growing the demo sample beyond two rows; a partition applied from the CLI while 
 session shows an unticked box leaves it unticked and says so; a value typed into a field
 whose rerun did not run before the user left the page is not kept; the 「当前方案按时间
 分区切分」 line repeats in-session.
+
+## Loop 收口——2026-11-28 夜
+
+用户指示「合适的时候可以停止了」，循环在 R184 回归收口后停止。R184 的后台全量回归：
+**3883 passed, 3 skipped, 533s** —— 本循环最后两个 commit（`316ef10` R183、`8ddf401`
+R184）均以全量绿背书。cron job `6e9fa152` 已删除；所有 commit 仅在本地，未推送。
+
+下一手（已设计未实施，直接可做）：R185 预检→训练表单继承——预检通过后训练表单的
+「本轮训练最大 token 长度」默认值取 `training_preflight["max_length"]`（现硬编码 1024，
+与预检默认 2048 不一致）；模型目录预填 `tokenizer.name_or_path`，仅当它是本机现存目录
+（expanduser+isdir，repo id 不预填——预检只证明 tokenizer 本地可载）；继承发生时加
+caption 说明可修改。测试走既有 preflight 钉的全旅程（monkeypatch report 携带
+max_length/name_or_path），对偶钉：repo id 不预填、无预检态默认不变。
+
+未决清单见 R184 条目；R186 候选（分区 caption 堆叠，07_Data_Intake.py:2874/2886/
+2891/3004/3009）已踩点。
