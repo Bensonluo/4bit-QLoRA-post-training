@@ -1415,3 +1415,47 @@ def test_the_page_states_a_partition_the_demo_prefill_does_not_carry(temporal_pa
     assert any(
         "当前方案按时间分区切分" in value and "去掉时间分区" in value for value in captions
     ), "the applied plan's partition must be stated even when the form carries none of it"
+
+
+APPLIED_RESTORE_LABEL = "恢复当前方案的字段选择"
+
+
+def test_real_task_offers_the_applied_selection_again_after_a_change(data_page):
+    """The demo task has 「恢复内置示例的预选」; a real task whose applied baseline the
+    user moved away from needs the same way back — the applied columns are not picked
+    again by hand."""
+    service, _, page = data_page
+    session = service.create(DEMO_GOAL, "工单.csv", REAL)
+    service.apply_analysis(
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            group_columns=["编号"],
+            excluded_columns=["处理结果"],
+            instruction=EDITED_INSTRUCTION,
+        ),
+        model="baseline-deterministic",
+    )
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    # While the form shows the applied selection there is no way back to offer.
+    assert not any("与当前方案不同" in item.value for item in page.caption)
+    before = _form_keys(page)
+    _select(page, "答案列").select("处理结果").run()
+    assert not page.exception
+    assert any("与当前方案不同" in item.value and "类别" in item.value for item in page.caption), (
+        "the hint must name the applied selection"
+    )
+    restore = next((item for item in page.button if item.label == APPLIED_RESTORE_LABEL), None)
+    assert restore is not None, "a real task needs the same way back the demo has"
+    restore.click().run()
+    assert not page.exception
+    _restored_under_new_keys(page, before)
+    assert _held(page) == {"target": "类别", "groups": ["编号"], "excluded": ["处理结果"]}
+    box = next(t for t in page.text_area if t.label.startswith("任务指令（由推断组装"))
+    assert box.value == EDITED_INSTRUCTION, "the draft is the applied instruction again"
+    _apply(page).click().run()
+    assert not page.exception
+    assert service.load(session.session_id).analysis.recipe.instruction == EDITED_INSTRUCTION

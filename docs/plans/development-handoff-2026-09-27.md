@@ -4518,3 +4518,44 @@ ruff 双清（format 重折行不影响文本锚定钉）。
 - Full-repo regression is not run this round (cadence: last full run R177, 3876 passed); due next round or the one after.
 
 **未决**：The carried items from R177 that this round did not take: a form-validation error stays until the next submit; UI status lines reuse CLI vocabulary; the manual training form does not inherit the validated preflight; the advanced parameter expander label, the "Choose options" placeholder and a candidate list mixing embedding and MLX models; three labels for the model location; four download buttons stack vertically; the built-in demo has two rows and no time columns (the time-column shape now exists as a test fixture); on a real task the form has no button back to the applied selection; a partition applied from the CLI while a page session shows an unticked box leaves it unticked and says so; a value typed into a field whose rerun did not run before the user left the page is not kept; the 「当前方案按时间分区切分」 line repeats in-session; after a generation the parent expander collapses and hides the keyless form.
+
+## R180 轮报——The way back to the applied selection on a real task
+
+**日期与基线**：2026-11-28, `c1ed7ec`; autonomous loop.
+
+**数据**：A real task whose applied baseline the user moved away from now has the same
+way back the demo task got in R177. While the form shows a selection other than the
+applied mapping (the prefill of a real task), the page names the applied selection —
+answer column, model inputs, the rest kept out — and offers 「恢复当前方案的字段选择」;
+the button moves the whole form to its next generation, so every widget is prefilled
+again from the applied mapping, and the instruction draft returns to the applied
+instruction (the existing applied-draft rule). While the form shows the applied
+selection, neither the hint nor the button is offered. The demo task keeps its own
+restore to the demo preselection; the two are mutually exclusive by the prefill's source.
+
+**测试**：One new test, RED on `c1ed7ec` and GREEN on the final code: a real task with an
+applied baseline (edited instruction included) shows no way back while it shows the
+applied selection; after moving the answer column away, the hint names the applied
+selection and the button appears; clicking it moves the form to new keys (the browser
+holds values for unchanged keys), the widgets hold the applied mapping, the draft is the
+applied instruction, and a generation right after keeps what is applied.
+
+**验证**：
+
+- Form-defaults suite: 60 passed, 0 failed.
+- `ruff check` and `ruff format --check` clean on the touched files.
+- mypy: no lines were added to `src/` or `scripts/` this round; the ui change is not
+  under the src gate.
+- Full-repo regression (due this round; last full run R177, 3876 passed): 3881 passed,
+  3 skipped, 0 failed in 9:01 — tree at the R180 working state.
+
+**未决**：Carried from R177, not taken this round: a form-validation error stays until
+the next submit; UI status lines reuse CLI vocabulary; the manual training form does not
+inherit the validated preflight; the advanced parameter expander label, the "Choose
+options" placeholder and a candidate list mixing embedding and MLX models; three labels
+for the model location; four download buttons stack vertically; the built-in demo has
+two rows and no time columns; a partition applied from the CLI while a page session
+shows an unticked box leaves it unticked and says so; a value typed into a field whose
+rerun did not run before the user left the page is not kept; the 「当前方案按时间分区切分」
+line repeats in-session; after a generation the parent expander collapses and hides the
+keyless form.

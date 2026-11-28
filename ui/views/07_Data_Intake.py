@@ -125,6 +125,7 @@ def dropped_time_field_caption(label: str, held: str | None, options: list[str])
 
 
 RESTORE_LABEL = "恢复内置示例的预选"
+APPLIED_RESTORE_LABEL = "恢复当前方案的字段选择"
 
 
 def form_key(name: str, session_id: str) -> str:
@@ -2684,6 +2685,41 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                     generation_key = f"baseline_generation_{session.session_id}"
                     st.session_state[generation_key] = st.session_state.get(generation_key, 0) + 1
                     # What the form showed so far is not what it shows after the restore.
+                    if shown_key in st.session_state:
+                        del st.session_state[shown_key]
+                    st.rerun()
+            if (
+                baseline_defaults
+                and baseline_defaults["source"] == "applied_baseline"
+                and not form_view["shows_preselection"]
+            ):
+                # A real task has the same need for a way back that the demo has:
+                # without it, the applied columns are picked again by hand after a
+                # change. The prefill of such a task is the applied mapping itself.
+                applied_inputs = [
+                    column
+                    for column in baseline_columns
+                    if column != baseline_defaults["target"]
+                    and column not in baseline_defaults["groups"]
+                    and column not in baseline_defaults["excluded"]
+                ]
+                kept_out = len(baseline_columns) > 1 + len(applied_inputs)
+                st.caption(
+                    "表单当前的选择与当前方案不同。当前方案是："
+                    f"答案是「{baseline_defaults['target']}」，"
+                    f"模型输入是「{'、'.join(applied_inputs)}」"
+                    + ("；其余字段不作为模型输入。" if kept_out else "。")
+                    + f"点「{APPLIED_RESTORE_LABEL}」可回到它。"
+                )
+                if action_button(
+                    APPLIED_RESTORE_LABEL,
+                    key=f"baseline_restore_applied_{session.session_id}",
+                    help="把答案列、分组字段、排除字段和任务指令恢复成当前方案的选择",
+                ):
+                    # Same mechanism as the demo restore: every widget gets a new key,
+                    # so each is prefilled again from the applied mapping.
+                    generation_key = f"baseline_generation_{session.session_id}"
+                    st.session_state[generation_key] = st.session_state.get(generation_key, 0) + 1
                     if shown_key in st.session_state:
                         del st.session_state[shown_key]
                     st.rerun()
