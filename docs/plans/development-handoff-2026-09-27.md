@@ -4646,3 +4646,52 @@ beyond two rows (deliberately not taken with this round); a partition applied fr
 CLI while a page session shows an unticked box leaves it unticked and says so; a value
 typed into a field whose rerun did not run before the user left the page is not kept;
 the 「当前方案按时间分区切分」 line repeats in-session.
+
+## R183 轮报——Status banners speak the page, not the terminal
+
+**日期与基线**：2026-11-28, `e456bfd`; autonomous loop. R182's background full-repo
+regression closed green first: **3883 passed, 3 skipped, 556s** — recorded here as that
+round's deferred verification. This round takes the carried item "UI status lines reuse
+CLI vocabulary": the four highest-traffic status banners told page users to run commands
+(`full-validate`, `--input`, `plan-recommend`, `baseline-analyze`) they cannot run — the
+north-star user never opens a terminal.
+
+**数据**：`ui/views/07_Data_Intake.py` four sites — awaiting_full_data /
+awaiting_full_validation / needs_data_revision banners and the preflight_passed exit
+line — now name the page's own affordances: the 「全量数据验证」 section and its
+「按已确认方案验证全量数据」 button, the 「根据补充说明重新分析」 button plus the
+keyless form for the revision state, and 「用当前数据微调模型」 for the exit. The
+boundary sentences survive verbatim (「尚未认定可以正式训练」「尚未启动训练」).
+`_NEXT_ACTION_PHRASES` is untouched — it stays the single source for CLI stderr, and the
+CLI-facing pins (`test_data_intake.py`, `test_intake_preflight_cli.py`,
+`test_baseline_analysis*.py`) stay green without edits. R91/R92's "page mirrors CLI
+verbatim" honesty contract is superseded per-channel: both channels are pinned to the
+same state machine, each in its own vocabulary; the R94-era comment at the exit line and
+the now-unused `next_action_phrase` import were updated with it.
+
+**测试**：The two page pins were rewritten RED-first against the old banners:
+`test_full_segment_banners_speak_page_affordances_not_cli_commands` (three states via
+the real service flow; asserts the affordance names appear and six CLI tokens —
+full-validate / full-sources / --input / plan-recommend / train-prepare /
+baseline-analyze — are absent from the status elements) and the preflight exit pin inside
+`test_preflight_passed_state_moves_page_exits_forward` (new sentence + `plan-recommend`
+absence). Both failed on `e456bfd`, passed after the view edits. The keyless 「下一步：」
+bullet from R92 keeps its CLI vocabulary on purpose this round — it is a preview promise
+that the CLI path then honours verbatim; moving it to page language is its own decision,
+recorded below.
+
+**验证**：Targeted sweep of the five affected suites (data intake UI, intake service,
+preflight CLI, baseline-analysis UI, baseline form defaults): **160 passed**. `ruff
+format` + `ruff check` clean; mypy: 67 errors in the view before and after (all
+pre-existing, none in the edited ranges).
+
+**未决**：Carried: a form-validation error stays until the next submit; the manual
+training form does not inherit the validated preflight; the advanced parameter expander
+label, the "Choose options" placeholder and a candidate list mixing embedding and MLX
+models; three labels for the model location; four download buttons stack vertically;
+growing the demo sample beyond two rows; a partition applied from the CLI while a page
+session shows an unticked box leaves it unticked and says so; a value typed into a field
+whose rerun did not run before the user left the page is not kept; the 「当前方案按时间
+分区切分」 line repeats in-session; the keyless 「下一步：」 bullet still speaks CLI
+vocabulary (R92 two-sided pin, needs its own decision); full-repo regression after this
+round by cadence.

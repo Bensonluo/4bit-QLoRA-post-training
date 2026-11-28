@@ -28,7 +28,6 @@ from src.workbench.intake_service import (
     IntakeService,
     agreement_evidence_note,
     next_action,
-    next_action_phrase,
     wilson_lower_bound,
 )
 from src.workbench.iterations import IterationService
@@ -1935,19 +1934,23 @@ if session.preview:
             except ValueError as exc:
                 st.error(str(exc))
     elif status == "awaiting_full_data":
+        # R183:横幅说页面词汇(区块名+按钮名);CLI 尾行仍由 next_action_phrase 单源供给,
+        # 页面用户从不开终端,不再让他们去运行命令。
         st.success(
-            "样例转换含义已确认，提供全量文件并运行 full-validate 验证覆盖、冲突与独立分组"
-            "（多资料任务用 full-sources）；尚未认定可以正式训练。"
+            "样例转换含义已确认；到下方「全量数据验证」区块提供全量文件，"
+            "点击「按已确认方案验证全量数据」完成覆盖、冲突与独立分组检查"
+            "；尚未认定可以正式训练。"
         )
     elif status == "awaiting_full_validation":
         st.info(
-            "转换含义已确认，运行 full-validate 完成全量业务质量、分区与训练消费检查"
-            "（已声明全量可省略 --input；多资料任务用 full-sources）。"
+            "转换含义已确认；回到「全量数据验证」区块点击「按已确认方案验证全量数据」，"
+            "完成全量业务质量、分区与训练消费检查（来源已声明为全量，无需重新上传）。"
         )
     elif status == "needs_data_revision":
         st.warning(
-            "转换存在异常或同输入答案冲突：查看问题行后重新分析——配置了 Agent 运行 analyze；"
-            "此前的基础分析可调整字段重跑 baseline-analyze（零密钥）。"
+            "转换存在异常或同输入答案冲突：查看问题行后重新分析——配置了 Agent 点击"
+            "「根据补充说明重新分析」；用基础分析的回到「没有 Agent 服务？」表单"
+            "调整字段重新生成（零密钥）。"
         )
     with st.expander("处理规则与工具记录"):
         st.json(
@@ -3627,10 +3630,12 @@ if dataset is not None:
                 f"已固定题集 {frozen_id[:12]}，后续轮次使用这组题目；当前训练版本保持原记录。"
             )
     if next_action(session) in {"ready_for_training_preflight", "preflight_passed"}:
-        # 就绪句分两态(R94):预检通过后的出口句直接渲染单一来源短语(与 CLI 尾行、
-        # 短语表同词汇),不再回环指向已完成的 preflight;未通过仍指向预检入口。
+        # 就绪句分两态(R94/R183):预检通过后的出口句说页面词汇——直接指向下方训练表单
+        # (R183 起 CLI 命令词从横幅退场,CLI 尾行仍由短语表单源);未通过仍指向预检入口。
         if next_action(session) == "preflight_passed":
-            st.success(next_action_phrase("preflight_passed"))
+            st.success(
+                "训练前检查已通过：下一步在下方「用当前数据微调模型」配置训练（尚未启动训练）。"
+            )
         else:
             st.success("独立数据分区已生成，可继续训练前检查；分区就绪不代表模型效果已验收。")
         with st.expander("📋 任务规约投影（训练启动前对齐「我们在教模型什么」）"):

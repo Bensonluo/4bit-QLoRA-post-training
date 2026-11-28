@@ -95,40 +95,51 @@ def test_open_task_analyze_confirm_and_return_to_new(data_page, monkeypatch):
     assert any(area.label == "希望模型完成什么业务工作？" for area in page.text_area)
 
 
-def test_full_segment_banners_render_single_source_phrase_verbatim(data_page):
-    """全量段横幅三态的页面等值钉(R91):页面选择逐字显示 next_action_phrase 的三个
-    状态——awaiting_full_data/awaiting_full_validation/needs_data_revision——渲染文本
-    必须逐字包含单一来源短语,R85/R90 的人工同步从此有测试锁定,页面词汇不再可能
-    悄悄漂移。awaiting_full_data 横幅以「；尚未认定可以正式训练。」接边界句替换短语
-    句号(页面惯例),子串断言剥去句号尾,其余词汇仍逐字锁定。其余状态的页面呈现是
-    动作本体(review_preview 的配对表单、awaiting_dataset_split 的分区小节等),不显
-    示命令行词汇,由页面旅程测试覆盖 cues,不在本钉范围。"""
-    from src.workbench.intake_service import next_action_phrase
-
+def test_full_segment_banners_speak_page_affordances_not_cli_commands(data_page):
+    """全量段横幅三态的页面词汇钉(R183):awaiting_full_data/awaiting_full_validation/
+    needs_data_revision 三态横幅改说页面自身区块与按钮名——「全量数据验证」「按已确认
+    方案验证全量数据」「根据补充说明重新分析」——命令行 token(full-validate/full-
+    sources/--input/plan-recommend/train-prepare/baseline-analyze)从横幅退场:页面用户
+    从不开终端,让他们去运行命令是噪音。CLI stderr 仍由 next_action_phrase 单源供给,
+    两渠道各自钉死、同源于同一状态机,不再要求逐字镜像(R91 逐字镜像契约由本钉接替)。
+    awaiting_full_data 的边界句「尚未认定可以正式训练」保留(诚实红线)。"""
     service, session, page = data_page
 
-    def rendered_text(chosen):
+    cli_tokens = (
+        "full-validate",
+        "full-sources",
+        "--input",
+        "plan-recommend",
+        "train-prepare",
+        "baseline-analyze",
+    )
+
+    def assert_banner_contract(chosen, *affordances):
         page.run()
         page.selectbox(key="intake_select").select(chosen.session_id).run()
         assert not page.exception, [e.message for e in page.exception]
-        return "\n".join(
-            [m.value for m in page.markdown]
-            + [w.value for w in page.warning]
+        banners = "\n".join(
+            [w.value for w in page.warning]
             + [s.value for s in page.success]
             + [i.value for i in page.info]
-            + [c.value for c in page.caption]
         )
+        for phrase in affordances:
+            assert phrase in banners, f"{phrase} 应出现在 {next_action(chosen)} 态横幅"
+        for token in cli_tokens:
+            assert token not in banners, f"{token} 不应出现在 {next_action(chosen)} 态横幅"
 
     confirmed = service.apply_analysis(session, analysis())
     confirmed = service.confirm(confirmed.session_id, confirmed.revision)
     assert next_action(confirmed) == "awaiting_full_data"
-    assert next_action_phrase("awaiting_full_data").rstrip("。") in rendered_text(confirmed)
+    assert_banner_contract(
+        confirmed, "全量数据验证", "按已确认方案验证全量数据", "尚未认定可以正式训练"
+    )
 
     full_session = service.create("根据客户首次描述预测类别", "工单全量.csv", CSV, scope="full")
     full_session = service.apply_analysis(full_session, analysis())
     full_session = service.confirm(full_session.session_id, full_session.revision)
     assert next_action(full_session) == "awaiting_full_validation"
-    assert next_action_phrase("awaiting_full_validation") in rendered_text(full_session)
+    assert_banner_contract(full_session, "全量数据验证", "按已确认方案验证全量数据")
 
     conflict_csv = (
         "编号,客户描述,类别,处理结果\n001,杯子破损,质量,补发\n002,杯子破损,物流,补发\n".encode()
@@ -136,7 +147,7 @@ def test_full_segment_banners_render_single_source_phrase_verbatim(data_page):
     broken = service.create("根据客户首次描述预测类别", "冲突.csv", conflict_csv)
     broken = service.apply_analysis(broken, analysis())
     assert next_action(broken) == "needs_data_revision"
-    assert next_action_phrase("needs_data_revision") in rendered_text(broken)
+    assert_banner_contract(broken, "根据补充说明重新分析", "没有 Agent 服务？")
 
 
 def test_recipe_expander_renders_shared_tool_trace_line(data_page, monkeypatch):
@@ -1391,9 +1402,10 @@ def test_demo_task_module_degrades_honestly_when_files_absent(tmp_path):
 
 
 def test_preflight_passed_state_moves_page_exits_forward(data_page, monkeypatch):
-    """预检通过后页面就绪句与方案区出口前移(R94):状态机新增 preflight_passed 态,
-    页面成功行改渲染单一来源短语(与 CLI 尾行同词汇),不再回环指向已完成的预检;
-    盲标核验/固定题集/业务评分/微调方案各区块在该态继续可见(可重跑、可多轮改进)。"""
+    """预检通过后页面就绪句与方案区出口前移(R94/R183):状态机新增 preflight_passed 态,
+    页面成功行指向下方训练表单(R183 起说页面词汇,CLI 命令词从横幅退场;CLI 尾行仍由
+    短语表单源供给),不再回环指向已完成的预检;盲标核验/固定题集/业务评分/微调方案各
+    区块在该态继续可见(可重跑、可多轮改进)。"""
     import src.workbench.training_preflight as preflight
     from tests.unit.test_full_data import FULL, approved
 
@@ -1428,10 +1440,12 @@ def test_preflight_passed_state_moves_page_exits_forward(data_page, monkeypatch)
     button(page, "检查实际截断与答案保留").click().run()
     assert not page.exception
     assert next_action(service.load(session.session_id)) == "preflight_passed"
-    # 就绪句前移:单一来源短语在场,旧的「可继续训练前检查」回环句退场
+    # 就绪句前移(R183):出口句说页面词汇——指向下方训练表单,CLI 命令词从横幅退场
     assert any(
-        "训练前检查已通过：可运行 plan-recommend" in message.value for message in page.success
+        "训练前检查已通过：下一步在下方「用当前数据微调模型」配置训练" in message.value
+        for message in page.success
     )
+    assert not any("plan-recommend" in message.value for message in page.success)
     assert not any("可继续训练前检查" in message.value for message in page.success)
     # 报告横幅与 CLI 同源(R95):状态句来自 summarize_preflight(「训练前检查通过：」,
     # 区别于就绪行的「已通过」),手抄短句「当前数据与 token 消费检查通过」退场。
