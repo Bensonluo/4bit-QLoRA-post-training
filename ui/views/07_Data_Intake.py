@@ -2585,7 +2585,14 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
         st.caption(
             "不想配置 Agent？下一个折叠项「没有 Agent 服务？用基础分析开始」就是零密钥入口。"
         )
-        with st.expander("没有 Agent 服务？用基础分析开始（产品内置判断，无需任何密钥）"):
+        # A restore click rebuilds the form under new keys; the expander it lives in
+        # would fold away on that rerun and the click would look like it did nothing.
+        # The click plants a one-render keep-open flag; creating the expander consumes
+        # it, and every later render leaves the open/closed choice with the user.
+        with st.expander(
+            "没有 Agent 服务？用基础分析开始（产品内置判断，无需任何密钥）",
+            expanded=st.session_state.pop(f"baseline_keep_open_{session.session_id}", False),
+        ):
             st.caption(
                 "基础分析只依据你的字段选择和数据事实生成方案：不判断业务含义，"
                 "之后仍需在真实预览里逐行核对；需要多源组合或业务问答时再配置 Agent。"
@@ -2687,6 +2694,7 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                     # What the form showed so far is not what it shows after the restore.
                     if shown_key in st.session_state:
                         del st.session_state[shown_key]
+                    st.session_state[f"baseline_keep_open_{session.session_id}"] = True
                     st.rerun()
             if (
                 baseline_defaults
@@ -2722,6 +2730,7 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                     st.session_state[generation_key] = st.session_state.get(generation_key, 0) + 1
                     if shown_key in st.session_state:
                         del st.session_state[shown_key]
+                    st.session_state[f"baseline_keep_open_{session.session_id}"] = True
                     st.rerun()
             baseline_target = st.selectbox(
                 "答案列（模型要预测的字段）",

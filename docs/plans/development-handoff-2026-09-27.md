@@ -4559,3 +4559,45 @@ shows an unticked box leaves it unticked and says so; a value typed into a field
 rerun did not run before the user left the page is not kept; the 「当前方案按时间分区切分」
 line repeats in-session; after a generation the parent expander collapses and hides the
 keyless form.
+
+## R181 轮报——The restore render stays on screen
+
+**日期与基线**：2026-11-28, `e5cf9cb`; autonomous loop. This round takes the carried item
+"after a generation the parent expander collapses and hides the keyless form".
+
+**数据**：Both restore buttons of the keyless form (「恢复内置示例的预选」 and
+「恢复当前方案的字段选择」) live inside the expander 「没有 Agent 服务？用基础分析开始」.
+The rerun they trigger rebuilds the form under new keys, and the expander — created with
+its default state — folded away at exactly that moment, so the click looked like it did
+nothing and the restored selection landed out of sight. A restore click now plants a
+one-render keep-open flag; creating the expander consumes it (`expanded=pop(flag)`), so
+the render that carries the restored form is open, and every later render leaves the
+open/closed choice with the user.
+
+**测试**：One new test, RED on `e5cf9cb` and GREEN on the final code: on a real task
+with an applied baseline, after moving the answer column away, the expander is not
+forced open on a plain render; clicking the applied restore leaves the expander open on
+the restore render; the next plain render is not forced open again (one render only).
+The existing demo-restore test gained the same open assertion for the demo path.
+Assertability was verified first: streamlit 1.57's AppTest exposes
+`at.expander[…].proto.expanded` (checked with a scratch script outside the repo).
+
+**验证**：
+
+- Form-defaults suite: 61 passed, 0 failed (the new test included).
+- Targeted regression over the four touched suites (form defaults, baseline analysis
+  UI, data intake UI, demo CLI): 141 passed, 0 failed.
+- `ruff check` clean; `ruff format` unchanged; mypy: no lines added to `src/` or
+  `scripts/` this round (ui + tests only, not under the src gate).
+- Full-repo regression not run this round (cadence: last full run this same day at R180,
+  3881 passed); due within the next two rounds.
+
+**未决**：Carried from R177, not taken this round: a form-validation error stays until
+the next submit; UI status lines reuse CLI vocabulary; the manual training form does not
+inherit the validated preflight; the advanced parameter expander label, the "Choose
+options" placeholder and a candidate list mixing embedding and MLX models; three labels
+for the model location; four download buttons stack vertically; the built-in demo has
+two rows and no time columns; a partition applied from the CLI while a page session
+shows an unticked box leaves it unticked and says so; a value typed into a field whose
+rerun did not run before the user left the page is not kept; the 「当前方案按时间分区切分」
+line repeats in-session.

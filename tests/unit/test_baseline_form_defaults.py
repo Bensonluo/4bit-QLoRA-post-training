@@ -682,6 +682,8 @@ def test_page_offers_the_preselection_again_after_a_changed_selection(data_page)
     keys = _form_keys(page)
     _restore(page).click().run()
     assert not page.exception
+    keyless = next(e for e in page.expander if e.label == KEYLESS_EXPANDER_LABEL)
+    assert keyless.proto.expanded is True, "the demo restore render stays on screen too"
     assert _held(page) == DEMO_SELECTION, "the form is built again from the preselection"
     _restored_under_new_keys(page, keys)
     assert _draft(page) == first_draft, "the draft of the preselection comes back with it"
@@ -1418,6 +1420,7 @@ def test_the_page_states_a_partition_the_demo_prefill_does_not_carry(temporal_pa
 
 
 APPLIED_RESTORE_LABEL = "恢复当前方案的字段选择"
+KEYLESS_EXPANDER_LABEL = "没有 Agent 服务？用基础分析开始（产品内置判断，无需任何密钥）"
 
 
 def test_real_task_offers_the_applied_selection_again_after_a_change(data_page):
@@ -1459,3 +1462,40 @@ def test_real_task_offers_the_applied_selection_again_after_a_change(data_page):
     _apply(page).click().run()
     assert not page.exception
     assert service.load(session.session_id).analysis.recipe.instruction == EDITED_INSTRUCTION
+
+
+def test_the_restore_render_keeps_the_keyless_expander_open(data_page):
+    """The restore buttons live inside the keyless expander. The rerun they trigger
+    rebuilds the form under new keys; the expander must not fold away on the user at
+    that moment — the restored selection has to be on screen the instant it lands,
+    or the click looks like it did nothing."""
+    service, _, page = data_page
+    session = service.create(DEMO_GOAL, "工单.csv", REAL)
+    service.apply_analysis(
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            group_columns=["编号"],
+            excluded_columns=["处理结果"],
+            instruction=EDITED_INSTRUCTION,
+        ),
+        model="baseline-deterministic",
+    )
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    _select(page, "答案列").select("处理结果").run()
+    assert not page.exception
+
+    def keyless():
+        return next(e for e in page.expander if e.label == KEYLESS_EXPANDER_LABEL)
+
+    assert keyless().proto.expanded is False, "a plain render leaves the user in control"
+    restore = next(item for item in page.button if item.label == APPLIED_RESTORE_LABEL)
+    restore.click().run()
+    assert not page.exception
+    assert keyless().proto.expanded is True, "the restore render keeps the form on screen"
+    page.run()
+    assert not page.exception
+    assert keyless().proto.expanded is False, "the forced open lasts one render only"
