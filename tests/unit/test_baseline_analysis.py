@@ -62,27 +62,32 @@ def test_baseline_applies_through_the_real_preview_pipeline(store):
     assert any(finding.kind == "needs_business_input" for finding in updated.analysis.findings)
 
 
-def test_baseline_next_steps_share_canonical_full_validate_vocabulary(store):
-    """零密钥路径 next_steps 手写句与单一来源短语共享工具词汇(R92 等值钉):baseline 的
-    下一步指引嵌着 awaiting_full_data 短语片段,CLI stderr「下一步：」行(report_summary)
-    与页面 bullet(07_Data_Intake.py:1980-1982)都渲染这句话,此前无派生也无测试锁——
-    工具名与多资料变体注从此与 next_action_phrase 同词汇,不再可能悄悄漂移。句式是
-    预览期预告(还要先核对预览并确认业务含义),不逐字复制整个短语,未含「覆盖、冲突
-    与独立分组」是预告粒度而非矛盾。"""
+def test_baseline_next_steps_are_audience_neutral_command_free(store):
+    """零密钥路径 next_steps 手写句改受众中立(R92→R183/R184 词汇契约演进):这同一句
+    话被 CLI stderr「下一步：」行(report_summary)与页面 bullet(07_Data_Intake.py)双渠
+    道渲染,任何渠道词汇都会对另一渠道成噪音——页面用户跑不了命令,终端用户点不了区
+    块。手写句只描述动作(提供全量文件完成全量验证),不含命令 token;命令措辞仍单源
+    于 next_action_phrase,由 CLI 状态尾行在命令可执行的时机(确认后 awaiting_full_data)
+    给出,两渠道动作序列一致、各自可执行。"""
     _, session = store
     step = propose_baseline_analysis(session, target_column="类别").next_steps[0]
+    assert "核对真实转换预览并确认业务含义" in step
+    assert "提供全量文件" in step and "完成全量验证" in step
+    for token in ("full-validate", "full-sources", "--input"):
+        assert token not in step
+    # CLI 命令词汇的单源仍在短语表,awaiting_full_data 短语照常点名工具
     phrase = next_action_phrase("awaiting_full_data")
-    assert "提供全量文件并运行 full-validate 验证" in step
     assert "提供全量文件并运行 full-validate 验证" in phrase
-    assert "（多资料任务用 full-sources）" in step
     assert "（多资料任务用 full-sources）" in phrase
 
 
 def test_baseline_cli_prints_canonical_tail_and_next_steps_line(tmp_path):
-    """CLI 零密钥路径用户可见双行同词汇(R92):baseline-analyze 跑完 stderr 同时有公共
-    尾行(next_action_phrase 单一来源,跑完态为 review_preview)与「下一步：」手写行
-    (report_summary 渲染 analysis.next_steps)——本次 stderr 两行的 full-validate/
-    full-sources 措辞都被钉住;页面横幅的等值另由 R91 横幅钉锁定,不在此重复证明。"""
+    """CLI 零密钥路径用户可见双行(R92/R184):baseline-analyze 跑完 stderr 同时有公共
+    尾行(next_action_phrase 单一来源,跑完态为 review_preview)与「下一步：」行
+    (report_summary 渲染 analysis.next_steps)。R184 起「下一步：」行受众中立、不含
+    命令 token——命令措辞由状态尾行在可执行时机给出(review_preview 先拿到确认指引,
+    确认后 awaiting_full_data 尾行才点名 full-validate),预告粒度由「随后提供全量文
+    件」保留。页面 bullet 的同句钉在 test_baseline_analysis_ui。"""
     from tests.unit.test_full_data_cli import invoke
 
     service = IntakeService(tmp_path / "intake")
@@ -91,8 +96,8 @@ def test_baseline_cli_prints_canonical_tail_and_next_steps_line(tmp_path):
     assert result.returncode == 0, result.stderr
     assert next_action_phrase("review_preview") in result.stderr
     assert "下一步：" in result.stderr
-    assert "提供全量文件并运行 full-validate 验证" in result.stderr
-    assert "（多资料任务用 full-sources）" in result.stderr
+    assert "提供全量文件完成全量验证" in result.stderr
+    assert "full-validate" not in result.stderr
 
 
 def test_forecast_shaped_goal_gets_leakage_warning(store):

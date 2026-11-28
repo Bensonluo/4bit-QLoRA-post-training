@@ -4695,3 +4695,46 @@ whose rerun did not run before the user left the page is not kept; the 「当前
 分区切分」 line repeats in-session; the keyless 「下一步：」 bullet still speaks CLI
 vocabulary (R92 two-sided pin, needs its own decision); full-repo regression after this
 round by cadence.
+
+## R184 轮报——The one sentence with two audiences goes audience-neutral
+
+**日期与基线**：2026-11-28, `316ef10`; autonomous loop. Takes the carried item "the
+keyless 「下一步：」 bullet still speaks CLI vocabulary" — the R183 follow-through at the
+first-touch surface: the deterministic keyless analysis ends its preview with a step that
+told page users to run `full-validate`.
+
+**数据**：The `next_steps` literal in `propose_baseline_analysis`
+(`src/workbench/baseline_analysis.py`) is ONE string with TWO renderers — the page bullet
+(`07_Data_Intake.py`) and the CLI stderr「下一步：」line (`report_summary`). R92 made the
+two renderers verbatim-identical; R183's per-channel contract exposes the real constraint:
+command tokens are noise on the page, section names are noise in a terminal. The literal
+is now audience-neutral — 「核对真实转换预览并确认业务含义，随后提供全量文件完成全量
+验证。」— no `full-validate`/`full-sources`/`--input`, no section names either. Command
+wording stays single-sourced in `next_action_phrase` and reaches the CLI user through the
+state tail exactly when the command becomes runnable (`review_preview` tail carries
+contrast-check/confirm; `awaiting_full_data` tail names full-validate after confirming).
+The action sequence both channels describe is unchanged; only the vocabulary split.
+
+**测试**：Three R92 pins rewritten RED-first and green after the literal change:
+`test_baseline_next_steps_are_audience_neutral_command_free` (literal has the neutral
+action phrasing, zero command tokens, while the phrase table still names the tools),
+`test_baseline_cli_prints_canonical_tail_and_next_steps_line` (CLI stderr keeps both
+lines, neutral phrasing, `full-validate` absent at review_preview — state-gated delivery
+pinned), `test_baseline_next_steps_bullet_avoids_cli_command_tokens` (page bullet neutral,
+tokens absent from the rendered markdown). Service-layer phrase pins
+(`test_data_intake.py:611`) untouched and green.
+
+**验证**：36 + 97 + 91 = **224 passed** across baseline × 2, data-intake UI + service,
+demo CLI, readme alignment, entry validation, product/page journey, temporal entrypoints.
+`ruff format`/`check` clean; mypy: no new errors on the changed module. Full-repo
+regression launched in the background after the commit (cadence: R182 ran, R183 skipped);
+result to be recorded next round.
+
+**未决**：Carried: a form-validation error stays until the next submit; the manual
+training form does not inherit the validated preflight; the advanced parameter expander
+label, the "Choose options" placeholder and a candidate list mixing embedding and MLX
+models; three labels for the model location; four download buttons stack vertically;
+growing the demo sample beyond two rows; a partition applied from the CLI while a page
+session shows an unticked box leaves it unticked and says so; a value typed into a field
+whose rerun did not run before the user left the page is not kept; the 「当前方案按时间
+分区切分」 line repeats in-session.

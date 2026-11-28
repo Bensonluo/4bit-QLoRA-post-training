@@ -62,11 +62,11 @@ def test_baseline_analysis_entry_needs_no_agent_client(data_page):
     assert any("不判断业务含义" in finding.message for finding in current.analysis.findings)
 
 
-def test_baseline_next_steps_bullet_renders_canonical_vocabulary(data_page):
-    """页面零密钥路径的「下一步：」bullet 与单一来源短语同词汇(R92):基础分析后页面
-    渲染 analysis.next_steps(07_Data_Intake.py:1980-1982),其 full-validate/full-sources
-    措辞与 CLI「下一步：」行、next_action_phrase 同源——页面用户与 CLI 用户读到同一句
-    指引,零密钥入口不再有第二套词汇面。"""
+def test_baseline_next_steps_bullet_avoids_cli_command_tokens(data_page):
+    """页面零密钥路径的「下一步：」bullet 受众中立(R92→R183/R184):基础分析后页面渲
+    染 analysis.next_steps(07_Data_Intake.py),这句同一来源的话也进 CLI stderr——页面
+    用户跑不了命令,句中不得出现命令 token;动作本身(提供全量文件完成全量验证)与
+    CLI 状态尾行的命令措辞单源于 next_action_phrase,序列一致、词汇分渠道。"""
     from src.workbench.intake_service import next_action_phrase
 
     service, session, page = data_page
@@ -78,9 +78,11 @@ def test_baseline_next_steps_bullet_renders_canonical_vocabulary(data_page):
     assert not page.exception
     text = "\n".join(m.value for m in page.markdown)
     assert "**下一步：**" in text
-    assert "提供全量文件并运行 full-validate 验证" in text
-    assert "（多资料任务用 full-sources）" in text
-    assert "提供全量文件并运行 full-validate 验证" in next_action_phrase("awaiting_full_data")
+    assert "提供全量文件完成全量验证" in text
+    for token in ("full-validate", "full-sources", "--input"):
+        assert token not in text
+    # CLI 命令词汇的单源仍在短语表(等值细节由 test_baseline_analysis 的钉子锁定)
+    assert "运行 full-validate" in next_action_phrase("awaiting_full_data")
 
 
 def test_baseline_analysis_supports_temporal_partition_fields(temporal_page):

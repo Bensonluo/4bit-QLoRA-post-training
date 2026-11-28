@@ -759,9 +759,12 @@ def propose_baseline_analysis(
                 + "先做固定开发集基座对照，"
                 "再决定是否迭代；未配置 Agent，训练方案由后续推荐步骤确认。"
             ),
+            # R184:这句同一来源的话被 CLI stderr「下一步：」行与页面 bullet 双渠道渲染,
+            # 受众中立——不含命令 token(页面用户跑不了命令),也不点名页面区块(终端用户
+            # 点不了按钮);命令措辞单源于 next_action_phrase,由 CLI 状态尾行在命令可
+            # 执行的时机(确认后 awaiting_full_data)给出。
             "next_steps": [
-                "核对真实转换预览并确认业务含义，随后提供全量文件并运行 full-validate 验证"
-                "（多资料任务用 full-sources）。",
+                "核对真实转换预览并确认业务含义，随后提供全量文件完成全量验证。",
             ],
             # 范围说明放 findings（如实但不阻断）：capability_gaps 仅用于
             # 「任务需要而当前能力缺失」的阻断场景；单表映射没有缺失。
