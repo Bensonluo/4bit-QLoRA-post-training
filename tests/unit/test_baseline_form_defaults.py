@@ -1327,3 +1327,91 @@ def test_generating_right_after_a_change_applies_it_and_the_form_stays_on_it(tem
     _leave_and_come_back(page, session.session_id)
     assert not page.exception
     assert _text(page, "观察截止").value == "2026-05-01T00:00:00Z"
+
+
+# --- The fourth review's unrun leads (R179): partition state honesty ---
+
+
+def test_stale_tick_on_the_unshown_partition_box_is_not_given_back(temporal_page):
+    """A tick left on the box that shows while the answer column is a time field of the
+    plan must not come back on a later visit to such an answer column: the user's
+    standing decision on the other box is what the page keeps speaking for."""
+    service, session, page = temporal_page
+    _apply_time_partition(service, session)
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    _check(page, "按时间分区切分").uncheck().run()
+    assert not page.exception
+    _select(page, "答案列").select("记录时间").run()
+    assert not page.exception
+    assert _check(page, "按时间分区切分").value is False
+    _check(page, "按时间分区切分").check().run()
+    assert not page.exception
+    _select(page, "答案列").select("类别").run()
+    _select(page, "答案列").select("记录时间").run()
+    assert not page.exception
+    assert _check(page, "按时间分区切分").value is False, (
+        "a tick left on the unshown box must not be given back on a later visit"
+    )
+    assert any("无法原样带回" in item.value for item in page.caption), (
+        "the page must again state that this partition cannot be brought back as is"
+    )
+
+
+def test_a_time_field_that_leaves_its_dropdown_is_named(temporal_page):
+    """A stored time field that falls out of its dropdown's options resets the dropdown
+    to its default; the page must name the dropped column and the field it belonged to."""
+    service, session, page = temporal_page
+    _apply_time_partition(service, session)
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    assert _select(page, "作出预测时间字段").value == "决策时间"
+    _select(page, "信息实际可获得时间字段").select("决策时间").run()
+    assert not page.exception
+    assert _select(page, "作出预测时间字段").value != "决策时间"
+    assert any(
+        "决策时间" in item.value and "作出预测时间字段" in item.value for item in page.caption
+    ), "a silently reset time field must be named with the field it belonged to"
+
+
+def test_the_page_states_a_partition_the_demo_prefill_does_not_carry(temporal_page):
+    """A demo task whose applied baseline came from another mapping may hold a time
+    partition (once its sample carries time columns): the preselection caption already
+    says a generation replaces the analysis, and the page must also say the partition
+    goes with it. The demo sample is rewritten with time columns for this task only."""
+    import ui.config
+    from src.workbench.demo_task import DEMO_SAMPLE_NAME
+
+    stage_demo_files(ui.config.PROJECT_ROOT)
+    demo_path = ui.config.PROJECT_ROOT / "data" / "custom" / "examples" / DEMO_SAMPLE_NAME
+    demo_path.write_bytes(
+        "编号,客户描述,类别,处理结果,记录时间,决策时间,窗口结束\n"
+        "A1,把手松动,质量,维修,2026-01-01T00:00:00Z,2026-01-01T00:00:00Z,2026-01-02T00:00:00Z\n"
+        "A2,配送延迟,物流,补偿,2026-01-05T00:00:00Z,2026-01-05T00:00:00Z,2026-01-06T00:00:00Z\n"
+        "A3,屏幕碎裂,质量,换新,2026-02-01T00:00:00Z,2026-02-01T00:00:00Z,2026-02-02T00:00:00Z\n"
+        "A4,发票问题,财务,补开,2026-03-01T00:00:00Z,2026-03-01T00:00:00Z,2026-03-02T00:00:00Z\n".encode()
+    )
+    service, _, page = temporal_page
+    session = service.create("根据客户描述判断售后类别", DEMO_SAMPLE_NAME, demo_path.read_bytes())
+    service.apply_analysis(
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="处理结果",
+            excluded_columns=["编号"],
+            temporal_policy=TIME_POLICY,
+        ),
+        model="baseline-deterministic",
+    )
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    captions = [item.value for item in page.caption]
+    assert any("按内置示例的字段说明预选" in value for value in captions), (
+        "the demo spec still decides the columns the form shows"
+    )
+    assert any(
+        "当前方案按时间分区切分" in value and "去掉时间分区" in value for value in captions
+    ), "the applied plan's partition must be stated even when the form carries none of it"

@@ -1529,6 +1529,7 @@ def main() -> int:
                         "与数据说明来自仓库单一来源（src/workbench/demo_task.py），"
                         "自定义值不会被采用，逐一点名并直接报错，不静默忽略。"
                     )
+                from src.workbench import demo_task
                 from src.workbench.demo_task import (
                     DEMO_SAMPLE_NAME,
                     DEMO_VARIANTS,
@@ -1558,21 +1559,17 @@ def main() -> int:
                     "已用内置演示任务创建（虚构数据，与页面入口同一来源）。",
                     file=sys.stderr,
                 )
-                if args.demo_variant:
-                    variant_hints = {
-                        "generation": "baseline-analyze SESSION_ID --target 标准答复 --group 编号",
-                        "extraction": "baseline-analyze SESSION_ID --target 工单号 --group 编号",
-                    }
-                    print(
-                        f"零密钥继续：{variant_hints.get(args.demo_variant, variant_hints['generation'])}",
-                        file=sys.stderr,
-                    )
-                else:
-                    print(
-                        "零密钥继续：baseline-analyze SESSION_ID "
-                        "--target 类别 --group 编号 --exclude 处理结果",
-                        file=sys.stderr,
-                    )
+                # The follow-up command is derived from the same single source the page
+                # prefill reads (demo_baseline_fields), so the demo's column meanings
+                # cannot drift between the two surfaces.
+                demo_fields = demo_task.demo_baseline_fields(
+                    session.source.digest, list(session.source.columns), PROJECT_ROOT
+                )
+                if demo_fields is not None:
+                    demo_argv = [f"baseline-analyze SESSION_ID --target {demo_fields['target']}"]
+                    demo_argv += [f"--group {group}" for group in demo_fields["groups"]]
+                    demo_argv += [f"--exclude {column}" for column in demo_fields["excluded"]]
+                    print(f"零密钥继续：{' '.join(demo_argv)}", file=sys.stderr)
             else:
                 if args.input is None or not (args.goal or "").strip():
                     raise ValueError("create 需要 --input 与 --goal；零密钥冷启动可改用 --demo。")

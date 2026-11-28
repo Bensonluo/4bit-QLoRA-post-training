@@ -110,6 +110,20 @@ def offered(options: list[str], wanted: list[str]) -> list[str]:
     return [column for column in wanted if column in options]
 
 
+def dropped_time_field_caption(label: str, held: str | None, options: list[str]) -> None:
+    """Say when a stored time field left its dropdown's options and the dropdown reset.
+
+    A selectbox that is given back a value outside its options falls back to its
+    default option, silently: the user chose that field and the page replaced it
+    without a word. The caption names the dropped column and asks for a new choice.
+    """
+    if held is not None and held not in options:
+        st.caption(
+            f"原选的{label}「{held}」已不在可选项中（可能已成为答案列，或与其他时间字段重复）；"
+            "下拉已回到默认选项，请重新选择并核对。"
+        )
+
+
 RESTORE_LABEL = "恢复内置示例的预选"
 
 
@@ -2793,6 +2807,25 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
             # again — ticked, with the partition's fields. It used to stay unticked, and
             # 「生成」 dropped a partition nobody had unticked.
             temporal_widget = "unshown_partition" if unshowable_temporal else "temporal"
+            if not unshowable_temporal and "unshown_partition" in shown:
+                # A tick left on the box that shows while the answer column is a time
+                # field of the plan decides that state only: the next visit to such an
+                # answer column starts from the auto-untick again, not from the stale
+                # tick — otherwise a partition nobody asked for survives an untick.
+                del shown["unshown_partition"]
+            plan_temporal = (
+                session.analysis.recipe.temporal_split
+                if session.analysis is not None and session.analysis.recipe is not None
+                else None
+            )
+            if plan_temporal is not None and applied_temporal is None:
+                # The applied plan holds a time partition the form's prefill path carries
+                # none of (an analysis from another mapping or another model). Say so
+                # before a regeneration drops it unseen.
+                st.caption(
+                    "当前方案按时间分区切分，但表单没有带回它："
+                    "重新生成会去掉时间分区；要保留请重新勾选并核对时间字段与边界。"
+                )
             baseline_temporal = st.checkbox(
                 "按时间分区切分（预测未来结果的任务需要，防止把未来信息泄漏进训练）",
                 value=restored_temporal is not None,
@@ -2825,6 +2858,9 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         "时间分区需要答案列之外还有 3 个互不相同的时间字段；请补充时间列或关闭时间分区。"
                     )
                 else:
+                    held_available = st.session_state.get(
+                        form_key("available_at", session.session_id)
+                    )
                     available_column = st.selectbox(
                         "信息实际可获得时间字段（每行全部输入最晚可得知的时间）",
                         available_options,
@@ -2834,9 +2870,15 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         ),
                         key=form_key("available_at", session.session_id),
                     )
+                    dropped_time_field_caption(
+                        "信息实际可获得时间字段", held_available, available_options
+                    )
                     prediction_options = [
                         column for column in available_options if column != available_column
                     ]
+                    held_prediction = st.session_state.get(
+                        form_key("prediction_at", session.session_id)
+                    )
                     prediction_column = st.selectbox(
                         "作出预测时间字段（业务实际下单/决策的时间）",
                         prediction_options,
@@ -2846,11 +2888,17 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         ),
                         key=form_key("prediction_at", session.session_id),
                     )
+                    dropped_time_field_caption(
+                        "作出预测时间字段", held_prediction, prediction_options
+                    )
                     label_end_options = [
                         column
                         for column in available_options
                         if column not in {available_column, prediction_column}
                     ]
+                    held_label_end = st.session_state.get(
+                        form_key("label_end_at", session.session_id)
+                    )
                     label_end_column = st.selectbox(
                         "标签窗口结束时间字段（仅用于分区，不会作为模型输入）",
                         label_end_options,
@@ -2859,6 +2907,9 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                             restored_temporal and restored_temporal["label_end_at_column"],
                         ),
                         key=form_key("label_end_at", session.session_id),
+                    )
+                    dropped_time_field_caption(
+                        "标签窗口结束时间字段", held_label_end, label_end_options
                     )
                     validation_start = st.text_input(
                         "验证起点（含时区 ISO 时间）",

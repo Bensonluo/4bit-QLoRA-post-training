@@ -773,3 +773,24 @@ def test_cli_help_documents_zero_key_entries(monkeypatch, capsys, tmp_path, comm
         assert "没有 Agent 服务？用基础分析开始" in help_text, "入口文案必须与页面一致"
         assert "重新生成" in help_text, "已有基础分析可调整字段重新生成(R82 零密钥出口)必须在场"
         assert "已有 Agent 分析时拒绝" in help_text, "拒绝边界同样写在帮助文本里"
+
+
+def test_create_demo_followup_command_comes_from_the_demo_spec(monkeypatch, capsys, tmp_path):
+    """「零密钥继续」指引必须从 demo_baseline_fields(页面预选的单一来源)推导,
+    不再保留第二份手写的演示映射——演示列含义变化时指引随动,不会各说各话。"""
+    from src.workbench import demo_task
+
+    def altered(digest, columns, project_root):
+        return {
+            "target": "级别",
+            "inputs": ["诉求"],
+            "groups": ["单号"],
+            "excluded": ["回访备注"],
+        }
+
+    monkeypatch.setattr(demo_task, "demo_baseline_fields", altered)
+    assert _run(monkeypatch, capsys, tmp_path / "intake", "create", "--demo") == 0
+    err = capsys.readouterr().err
+    assert "--target 级别 --group 单号 --exclude 回访备注" in err, (
+        "the follow-up command must follow the derived demo spec, not a handwritten copy"
+    )
