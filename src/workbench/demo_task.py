@@ -18,7 +18,8 @@ from typing import TypedDict
 DEMO_GOAL = "根据客户首次咨询判断售后问题类型"
 DEMO_DESCRIPTION = (
     "演示数据（虚构）：一行一张售后工单，客户描述来自客户首次咨询，"
-    "类别是人工审核的问题类型，处理结果是事后信息。"
+    "类别是人工审核的问题类型，处理结果是事后信息；"
+    "首次咨询时间/受理时间/结案时间是虚构的业务时间，用于体验按时间分区切分。"
 )
 DEMO_SAMPLE_NAME = "aftercare_tickets_sample.csv"
 DEMO_FULL_NAME = "aftercare_tickets_full.csv"
@@ -154,10 +155,15 @@ class DemoBaselineFields(TypedDict):
 
 # The demo samples ship with the product, so their column meanings are known facts
 # rather than guesses (DEMO_DESCRIPTION and the variant descriptions state them to
-# the user): 编号 is a row number and 处理结果 is a post-hoc outcome. This is the
-# mapping the CLI prints as the keyless follow-up command after `create --demo`.
+# the user): 编号 is a row number, 处理结果 is a post-hoc outcome, and the three time
+# columns are partition machinery — a timestamp is not a feature for this task, and
+# the label-end time as an input would leak the future the partition exists to keep
+# out. This is the mapping the CLI prints as the keyless follow-up command after
+# `create --demo`.
 _DEMO_BASELINE_GROUP = "编号"
-_DEMO_BASELINE_EXCLUDED: dict[str | None, tuple[str, ...]] = {None: ("处理结果",)}
+_DEMO_BASELINE_EXCLUDED: dict[str | None, tuple[str, ...]] = {
+    None: ("首次咨询时间", "受理时间", "处理结果", "结案时间")
+}
 
 
 def demo_baseline_fields(

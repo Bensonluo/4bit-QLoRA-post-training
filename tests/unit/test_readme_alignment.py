@@ -1532,9 +1532,10 @@ def test_demo_cli_parity_docs_pinned():
     assert "逐一点名缺哪些" in section, "--temporal 缺参点名必须写明"
     assert "不静默退回随机切分" in section, "时间分区不静默降级必须写明"
     assert "summarize_analysis" in section, "人话摘要同源必须点名"
-    assert "--target 类别 --group 编号 --exclude 处理结果" in section, (
-        "演示冷启动组合命令必须逐字可照抄"
-    )
+    assert (
+        "--target 类别 --group 编号 --exclude 首次咨询时间 --exclude 受理时间 --exclude 处理结果 --exclude 结案时间"
+        in section
+    ), "演示冷启动组合命令必须逐字可照抄"
 
 
 def test_quickstart_onboarding_docs_pinned():

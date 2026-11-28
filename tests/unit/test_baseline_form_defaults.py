@@ -59,7 +59,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # (variant, answer column, model inputs, columns kept out of the model input)
 DEMO_CASES = [
-    (None, "类别", ["客户描述"], ["处理结果"]),
+    (None, "类别", ["客户描述"], ["首次咨询时间", "受理时间", "处理结果", "结案时间"]),
     ("generation", "标准答复", ["客户问题"], []),
     ("extraction", "工单号", ["客户描述"], []),
 ]
@@ -201,7 +201,7 @@ def test_form_defaults_prefer_the_demo_spec_then_the_applied_baseline_then_nothi
     assert baseline_form_defaults(demo, ROOT) == {
         "target": "类别",
         "groups": ["编号"],
-        "excluded": ["处理结果"],
+        "excluded": ["首次咨询时间", "受理时间", "处理结果", "结案时间"],
         "source": "demo",
         "matches_applied": False,  # nothing is applied to this task yet
         "temporal": None,
@@ -380,7 +380,7 @@ def test_time_partition_and_instruction_belong_to_their_own_mapping(tmp_path):
             service.load(demo.session_id),
             target_column="类别",
             group_columns=["编号"],
-            excluded_columns=["处理结果"],
+            excluded_columns=["首次咨询时间", "受理时间", "处理结果", "结案时间"],
             instruction=EDITED_INSTRUCTION,
         ),
         model="baseline-deterministic",
@@ -561,7 +561,11 @@ def test_page_names_the_applied_analysis_as_the_preselection_when_both_match(dat
 
 
 # The selection the built-in classification sample is prefilled with.
-DEMO_SELECTION = {"target": "类别", "groups": ["编号"], "excluded": ["处理结果"]}
+DEMO_SELECTION = {
+    "target": "类别",
+    "groups": ["编号"],
+    "excluded": ["首次咨询时间", "受理时间", "处理结果", "结案时间"],
+}
 
 
 def _held(page):
@@ -669,11 +673,15 @@ def test_page_offers_the_preselection_again_after_a_changed_selection(data_page)
     _select(page, "答案列").select("处理结果").run()
     _select(page, "答案列").select("类别").run()
     assert not page.exception
-    assert _held(page) == {"target": "类别", "groups": ["编号"], "excluded": []}
+    assert _held(page) == {
+        "target": "类别",
+        "groups": ["编号"],
+        "excluded": ["首次咨询时间", "受理时间", "结案时间"],
+    }
     captions = [item.value for item in page.caption]
     assert any(
         "表单当前的选择与内置示例的预选不同" in value
-        and "「处理结果」不作为模型输入" in value
+        and "「首次咨询时间、受理时间、处理结果、结案时间」不作为模型输入" in value
         and f"点「{RESTORE_LABEL}」可回到它" in value
         for value in captions
     ), captions
@@ -803,7 +811,13 @@ def test_view_reads_a_selection_by_its_columns_not_by_the_order_of_a_list(tmp_pa
     fresh = _demo_task(service)
     assert (
         baseline_form_view(
-            fresh, ROOT, {"target": "类别", "groups": ["编号"], "excluded": ["处理结果"]}
+            fresh,
+            ROOT,
+            {
+                "target": "类别",
+                "groups": ["编号"],
+                "excluded": ["结案时间", "受理时间", "处理结果", "首次咨询时间"],
+            },
         )["shows_preselection"]
         is True
     )
@@ -885,7 +899,11 @@ def test_page_announces_a_changed_list_as_it_announces_a_changed_answer(data_pag
     button(page, DEMO_SAMPLE_BUTTON).click().run()
     _multi(page, "排除字段").unselect("处理结果").run()
     assert not page.exception
-    assert _held(page) == {"target": "类别", "groups": ["编号"], "excluded": []}
+    assert _held(page) == {
+        "target": "类别",
+        "groups": ["编号"],
+        "excluded": ["首次咨询时间", "受理时间", "结案时间"],
+    }
     _assert_captions_speak_about_the_form(page, DEMO_SELECTION, None)
 
     keys = _form_keys(page)
@@ -895,7 +913,11 @@ def test_page_announces_a_changed_list_as_it_announces_a_changed_answer(data_pag
     _restored_under_new_keys(page, keys)
     _multi(page, "业务分组字段").unselect("编号").run()
     assert not page.exception
-    assert _held(page) == {"target": "类别", "groups": [], "excluded": ["处理结果"]}
+    assert _held(page) == {
+        "target": "类别",
+        "groups": [],
+        "excluded": ["首次咨询时间", "受理时间", "处理结果", "结案时间"],
+    }
     _assert_captions_speak_about_the_form(page, DEMO_SELECTION, None)
 
 
@@ -1095,12 +1117,14 @@ def test_page_does_not_announce_a_difference_the_dropdowns_already_dropped(data_
     page.run()
     button(page, DEMO_SAMPLE_BUTTON).click().run()
     _select(page, "答案列").select("客户描述").run()
-    _multi(page, "排除字段").set_value(["处理结果", "类别"]).run()
+    _multi(page, "排除字段").set_value(
+        ["首次咨询时间", "受理时间", "处理结果", "结案时间", "类别"]
+    ).run()
     assert not page.exception
     assert _held(page) == {
         "target": "客户描述",
         "groups": ["编号"],
-        "excluded": ["处理结果", "类别"],
+        "excluded": ["首次咨询时间", "受理时间", "处理结果", "结案时间", "类别"],
     }
 
     _select(page, "答案列").select("类别").run()
@@ -1262,6 +1286,7 @@ def test_draft_is_the_applied_instruction_whenever_the_form_shows_the_applied_co
         demo,
         target_column="处理结果",
         group_columns=["编号"],
+        excluded_columns=["首次咨询时间", "受理时间", "结案时间"],
         instruction=EDITED_INSTRUCTION,
     )
     page.run()
@@ -1270,7 +1295,11 @@ def test_draft_is_the_applied_instruction_whenever_the_form_shows_the_applied_co
 
     _select(page, "答案列").select("处理结果").run()
     assert not page.exception
-    assert _held(page) == APPLIED_OTHER
+    assert _held(page) == {
+        "target": "处理结果",
+        "groups": ["编号"],
+        "excluded": ["首次咨询时间", "受理时间", "结案时间"],
+    }
     assert _draft(page) == EDITED_INSTRUCTION
     captions = _captions(page)
     assert any("表单已按它预选字段" in value for value in captions), captions
@@ -1499,3 +1528,50 @@ def test_the_restore_render_keeps_the_keyless_expander_open(data_page):
     page.run()
     assert not page.exception
     assert keyless().proto.expanded is False, "the forced open lasts one render only"
+
+
+def test_the_demo_task_walks_the_time_partition_with_real_time_columns(data_page):
+    """The built-in demo sample carries time columns: a first-time user can walk
+    「按时间分区切分」 end to end with real fields. Without them the checkbox led to
+    nonsense options (row numbers as timestamps) — the product's anti-leakage story
+    was invisible on the first touch."""
+    import ui.config
+
+    stage_demo_files(ui.config.PROJECT_ROOT)
+    service, _, page = data_page
+    page.run()
+    button(page, DEMO_SAMPLE_BUTTON).click().run()
+    assert not page.exception
+    _check(page, "按时间分区切分").check().run()
+    assert not page.exception
+    available = _select(page, "信息实际可获得时间字段")
+    assert "首次咨询时间" in available.options, (
+        "the demo must offer its own time column, not nonsense fields"
+    )
+    available.select("首次咨询时间").run()
+    _select(page, "作出预测时间字段").select("受理时间").run()
+    _select(page, "标签窗口结束时间字段").select("结案时间").run()
+
+    def boundary(prefix):
+        return next(t for t in page.text_input if t.label.startswith(prefix))
+
+    boundary("验证起点").set_value("2026-02-01T00:00:00Z").run()
+    boundary("测试起点").set_value("2026-02-10T00:00:00Z").run()
+    boundary("观察截止").set_value("2026-02-20T00:00:00Z").run()
+    _apply(page).click().run()
+    assert not page.exception, [str(e.value) for e in page.exception]
+    analysed = [item for item in service.list_sessions() if item.analysis is not None]
+    recipe = service.load(analysed[0].session_id).analysis.recipe
+    assert recipe.temporal_split is not None, "the demo walk must land a temporal split"
+    policy = recipe.temporal_split
+    assert (
+        policy.available_at_column,
+        policy.prediction_at_column,
+        policy.label_end_at_column,
+    ) == (
+        "首次咨询时间",
+        "受理时间",
+        "结案时间",
+    )
+    inputs = [field.column for field in recipe.inputs]
+    assert inputs == ["客户描述"], "time columns are partition machinery, not model inputs"

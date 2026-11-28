@@ -43,8 +43,9 @@ def test_create_demo_matches_ui_path_and_digest(monkeypatch, capsys, tmp_path):
         "创建出的任务必须能被配套全量数据的摘要门控识别为演示任务"
     )
     assert "已用内置演示任务创建" in captured.err
-    assert "baseline-analyze SESSION_ID --target 类别 --group 编号 --exclude 处理结果" in (
-        captured.err
+    assert (
+        "baseline-analyze SESSION_ID --target 类别 --group 编号 --exclude 首次咨询时间 --exclude 受理时间 --exclude 处理结果 --exclude 结案时间"
+        in (captured.err)
     ), "零密钥下一步指引必须在场"
     assert "没有 Agent 服务用 baseline-analyze 零密钥开始" in captured.err, (
         "共享尾行(awaiting_analysis)必须与零密钥指引同方向,不再把用户指去需密钥的 analyze 单一路径"

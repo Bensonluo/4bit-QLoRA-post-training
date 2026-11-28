@@ -4601,3 +4601,48 @@ two rows and no time columns; a partition applied from the CLI while a page sess
 shows an unticked box leaves it unticked and says so; a value typed into a field whose
 rerun did not run before the user left the page is not kept; the 「当前方案按时间分区切分」
 line repeats in-session.
+
+## R182 轮报——The demo carries time columns
+
+**日期与基线**：2026-11-28, `10a77f4`; autonomous loop. This round takes the carried item
+"the built-in demo has two rows and no time columns" — scoped to the time columns only:
+the row count stays 2 (the count is pinned by the journey test and the trial log, and the
+contrast-question claims hang off it; growing rows is its own round if ever wanted).
+
+**数据**：The built-in demo sample and its full companion now carry three business time
+columns — 首次咨询时间 (available-at), 受理时间 (prediction-at), 结案时间 (label-end) —
+with per-row ordering 咨询 < 受理 < 结案, the sample's two rows straddling 2026-02-01, the
+full file spanning January and February. The demo prefill excludes all three time columns
+alongside 处理结果 (a timestamp is not a feature for this task, and the label-end time as
+an input is exactly the future the partition keeps out); DEMO_DESCRIPTION states the time
+columns' meanings. Before this round the partition checkbox on the demo led to nonsense
+options (row ids as timestamps) — the anti-leakage story was invisible on the first touch.
+
+**测试**：One new test, RED on `10a77f4` (options were ['编号','客户描述','处理结果']) and
+GREEN on the final code: the demo task ticks 按时间分区切分, the three time dropdowns
+offer the demo's real time columns, boundaries are filled, 生成 lands a temporal split
+with those columns, and the recipe's inputs stay 客户描述 alone. The demo-spec pins
+(DEMO_CASES, DEMO_SELECTION, the form-defaults dict, the view-equality mappings, the
+page-flow held expectations, the caption join, the CLI 零密钥继续 command and its
+agent-setup copyable twin) were updated to the new mapping — in table order, because
+`applied_baseline_mapping` normalizes to table order and the demo spec must agree with
+what it compares against. REAL-task fixtures keep the old four-column shape: their
+applies and expectations are untouched.
+
+**验证**：
+
+- Form-defaults suite: 62 passed; demo CLI + readme alignment: 86 passed; demo-dependent
+  sweep (data intake UI, entry validation, file staging, product journey): 155 passed.
+- `ruff check` clean, `ruff format` applied; mypy: 0 errors on `src/workbench/demo_task.py`.
+- Full-repo regression launched in the background after the commit; result to be recorded
+  next round (cadence: last full run R180, 3881 passed).
+
+**未决**：Carried from R177, not taken this round: a form-validation error stays until
+the next submit; UI status lines reuse CLI vocabulary; the manual training form does not
+inherit the validated preflight; the advanced parameter expander label, the "Choose
+options" placeholder and a candidate list mixing embedding and MLX models; three labels
+for the model location; four download buttons stack vertically; growing the demo sample
+beyond two rows (deliberately not taken with this round); a partition applied from the
+CLI while a page session shows an unticked box leaves it unticked and says so; a value
+typed into a field whose rerun did not run before the user left the page is not kept;
+the 「当前方案按时间分区切分」 line repeats in-session.
