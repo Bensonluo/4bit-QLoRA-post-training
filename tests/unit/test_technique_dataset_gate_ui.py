@@ -333,6 +333,23 @@ def test_length_check_warns_when_answers_would_be_cut_off(tmp_path, monkeypatch)
     assert "1 条超过" in warning and "最大长度 512" in warning and "高级参数" in warning
 
 
+def test_length_results_name_the_tokenizer_they_used(tmp_path, monkeypatch):
+    """底座换了，长度结论就要跟着换；结论里写明用的是哪个底座的分词器。"""
+    short, long_ = tmp_path / "short.json", tmp_path / "long.json"
+    _write(short, [{"instruction": "问", "output": "答"}] * 2)
+    _write(
+        long_, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _stub_tokenizer(monkeypatch)
+    _open_check_and_run(page, str(short))
+    assert "Qwen/Qwen2.5-1.5B-Instruct" in next(
+        c.value for c in page.caption if "长度检查" in c.value
+    )
+    _open_check_and_run(page, str(long_))
+    assert "Qwen/Qwen2.5-1.5B-Instruct" in page.warning[0].value
+
+
 def test_length_check_is_a_quiet_caption_when_everything_fits(tmp_path, monkeypatch):
     path = tmp_path / "short.json"
     _write(path, [{"instruction": "问", "output": "答"}] * 2)
@@ -378,6 +395,58 @@ def _dpo_pair(prompt_n: int, answer_n: int) -> dict:
     return {"prompt": "问" * prompt_n, "chosen": "好" * answer_n, "rejected": "差" * answer_n}
 
 
+def _length_button(page, value):
+    return next((b for b in page.button if b.label == f"把最大长度调到 {value}"), None)
+
+
+def test_length_warning_offers_the_smallest_length_that_fits_in_one_click(tmp_path, monkeypatch):
+    """警告里给出「调到多少能放下」，一键写进高级参数的长度控件（步长 64 的整数倍）。"""
+    import re
+
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _stub_tokenizer(monkeypatch)
+    _open_check_and_run(page, str(path))
+    worst = int(re.search(r"最长的一条 (\d+) tokens", page.warning[0].value).group(1))
+    fit = -(-worst // 64) * 64  # 向上取到步长 64
+    assert f"调到 {fit} tokens 就能放下" in page.warning[0].value
+    _length_button(page, fit).click().run()
+    assert not page.exception, [e.message for e in page.exception]
+    # 高级参数原本是收起的：点击后必须自动展开——否则脚本仍用预设的 512，
+    # 提示说「调到了」而实际没变（真实浏览器里出现过）
+    assert next(t for t in page.toggle if t.label == "高级参数").value is True
+    assert next(n for n in page.number_input if n.label == "最大长度").value == fit
+    assert any(f"长度 {fit} tokens" in m.value for m in page.markdown), [
+        m.value for m in page.markdown if "tokens" in m.value
+    ]
+    applied = [m.value for m in page.success if "已把最大长度" in m.value]  # 只显示一次
+    assert applied and str(fit) in applied[0]
+
+
+def test_no_one_click_fix_when_the_longest_sample_does_not_fit_at_all(tmp_path, monkeypatch):
+    path = tmp_path / "huge.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 9000}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _stub_tokenizer(monkeypatch)
+    _open_check_and_run(page, str(path))
+    assert page.warning and "精简" in page.warning[0].value
+    assert not any("把最大长度调到" in b.label for b in page.button)
+
+
+def test_dpo_warning_accounts_for_the_one_third_rule_in_its_suggestion(tmp_path, monkeypatch):
+    path = tmp_path / "pairs.json"
+    _write(path, [_dpo_pair(400, 20), _dpo_pair(10, 20)])  # 问题最长 400 → 最大长度要 ≥ 1200
+    page = _technique_page(tmp_path, monkeypatch, "DPO")
+    _stub_tokenizer(monkeypatch, tokenizer=_ListTokenizer())
+    _open_check_and_run(page, str(path))
+    assert _length_button(page, 1216), [b.label for b in page.button]
+
+
 def test_dpo_check_warns_when_the_question_itself_would_be_cut(tmp_path, monkeypatch):
     path = tmp_path / "pairs.json"
     _write(path, [_dpo_pair(400, 20), _dpo_pair(10, 20)])  # 问题上限是 512 的三分之一 = 170
@@ -421,3 +490,172 @@ def test_grpo_has_no_length_check(tmp_path, monkeypatch):
     _open_check_and_run(page, str(path))
     assert not page.exception and page.success
     assert not page.warning and not any("长度检查" in c.value for c in page.caption)
+
+
+def _tokenizer_missing_until_downloaded(monkeypatch) -> dict:
+    """本机没有分词器；点「下载」之后才「有」。"""
+    import src.data.length_check as module
+    import src.workbench.training_preflight as preflight
+    from src.data.length_check import DEFAULT_HF_ENDPOINT
+
+    state = {"downloaded": False, "endpoint": None}
+
+    def load(path, **kwargs):
+        if not state["downloaded"]:
+            raise OSError("not found locally")
+        return _CharTokenizer()
+
+    def download(repo_id, **kwargs):
+        state["downloaded"] = True
+        state["repo_id"] = repo_id
+        if state["endpoint"]:
+            return state["endpoint"]
+        return DEFAULT_HF_ENDPOINT
+
+    monkeypatch.setattr(preflight, "load_local_tokenizer", load)
+    monkeypatch.setattr(module, "download_tokenizer", download)
+    return state
+
+
+def _download_button(page):
+    return next(b for b in page.button if "下载分词器" in b.label)
+
+
+def test_missing_tokenizer_offers_a_download_for_an_online_model(tmp_path, monkeypatch):
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    state = _tokenizer_missing_until_downloaded(monkeypatch)
+    _open_check_and_run(page, str(path))
+    assert not page.exception, [e.message for e in page.exception]
+    assert page.success and not page.warning
+    assert any("没有做长度检查" in c.value for c in page.caption)
+    button = _download_button(page)
+    assert "不下载模型" in button.help and not state["downloaded"]  # 只提供，不自动下
+
+
+def test_downloading_the_tokenizer_then_runs_the_length_check(tmp_path, monkeypatch):
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    state = _tokenizer_missing_until_downloaded(monkeypatch)
+    _open_check_and_run(page, str(path))
+    _download_button(page).click().run()
+    assert not page.exception, [e.message for e in page.exception]
+    assert state["downloaded"] and state["repo_id"] == "Qwen/Qwen2.5-1.5B-Instruct"
+    assert page.warning and "1 条超过最大长度 512" in page.warning[0].value
+
+
+def test_mirror_failure_warns_that_training_downloads_may_fail_too(tmp_path, monkeypatch):
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    state = _tokenizer_missing_until_downloaded(monkeypatch)
+    state["endpoint"] = "https://huggingface.co"
+    _open_check_and_run(page, str(path))
+    _download_button(page).click().run()
+    assert not page.exception, [e.message for e in page.exception]
+    notes = [m.value for m in page.info if "连不上" in m.value]
+    assert len(notes) == 1 and "huggingface.co" in notes[0]
+    assert "export HF_ENDPOINT=https://huggingface.co" in notes[0]
+    assert page.warning and "1 条超过最大长度 512" in page.warning[0].value
+
+
+def test_failed_download_says_so_and_keeps_the_check_result(tmp_path, monkeypatch):
+    import src.data.length_check as module
+
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _tokenizer_missing_until_downloaded(monkeypatch)
+    monkeypatch.setattr(
+        module,
+        "download_tokenizer",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("CONNECTION_ERROR")),
+    )
+    _open_check_and_run(page, str(path))
+    _download_button(page).click().run()
+    assert not page.exception, [e.message for e in page.exception]
+    assert page.error and "分词器下载失败" in page.error[0].value
+    assert "。。" not in page.error[0].value  # 库的报错自带句号时不要叠成两个
+
+
+def test_a_library_error_that_ends_with_a_period_is_not_doubled(tmp_path, monkeypatch):
+    import src.data.length_check as module
+
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _tokenizer_missing_until_downloaded(monkeypatch)
+    monkeypatch.setattr(
+        module,
+        "download_tokenizer",
+        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("Can't connect.")),
+    )
+    _open_check_and_run(page, str(path))
+    _download_button(page).click().run()
+    text = page.error[0].value
+    assert "Can't connect." in text and "。。" not in text and ".。" not in text
+    assert any("没有做长度检查" in c.value for c in page.caption)
+    # 失败后仍可再试一次
+    assert _download_button(page)
+
+
+def test_the_download_button_leaves_when_the_dataset_path_changes(tmp_path, monkeypatch):
+    """按钮记着上一次体检的数据集；换了路径还没重新体检时，不再显示旧的那个。"""
+    first, second = tmp_path / "a.json", tmp_path / "b.json"
+    for path in (first, second):
+        _write(
+            path,
+            [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}],
+        )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _tokenizer_missing_until_downloaded(monkeypatch)
+    _open_check_and_run(page, str(first))
+    assert _download_button(page)
+    next(t for t in page.text_input if "数据集路径" in t.label).input(str(second)).run()
+    assert not any("下载分词器" in b.label for b in page.button)
+    _check_button(page)
+    assert _download_button(page)  # 对新路径体检后，按钮回来
+
+
+def test_the_download_button_follows_a_changed_base_model(tmp_path, monkeypatch):
+    """按钮记着体检时的底座；换了底座还没重新体检时，下载的要是表单里现在这个。"""
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    state = _tokenizer_missing_until_downloaded(monkeypatch)
+    # 标准预设的底座是 1.5B；切到「快速」预设，表单里的底座变成 0.5B
+    _open_check_and_run(page, str(path))
+    assert _download_button(page)
+    page.session_state["preset"] = "quick"
+    page.run()
+    _download_button(page).click().run()
+    assert not page.exception, [e.message for e in page.exception]
+    assert state["repo_id"] == "Qwen/Qwen2.5-0.5B-Instruct"
+
+
+def test_no_tokenizer_shows_nothing_but_the_note_and_the_button(tmp_path, monkeypatch):
+    """没有分词器时到此为止：不能再冒出一句「分词器用不了」（真实浏览器里出现过）。"""
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _tokenizer_missing_until_downloaded(monkeypatch)
+    _open_check_and_run(page, str(path))
+    texts = [c.value for c in page.caption] + [e.value for e in page.error]
+    assert not any("用不了" in t for t in texts)
+    assert sum("下载分词器" in b.label for b in page.button) == 1

@@ -135,11 +135,13 @@ pip install -e ".[ui]"        # Installs MLflow + Streamlit + Plotly
 python scripts/launch_dashboard.py
 ```
 
-Open http://localhost:8501 and choose **目标与数据**. Configure the analysis Agent,
-describe the business goal, and upload sample data. Review the Agent's questions
-and actual transformed examples, then provide full data and confirm the training
-partitions. The same page supports local model training, baseline/adapter
-comparison, and evidence-based next-step advice. See [Agent setup and workflow](docs/agent-setup.md).
+Open http://localhost:8501. The dashboard lands on **任务总览**, which lists your
+tasks with their next action and recorded evidence; start a new task there or
+open **目标与数据** directly. Configure the analysis Agent, describe the business
+goal, and upload sample data. Review the Agent's questions and actual transformed
+examples, then provide full data and confirm the training partitions. The same
+page supports local model training, baseline/adapter comparison, and
+evidence-based next-step advice. See [Agent setup and workflow](docs/agent-setup.md).
 
 **First time / no API key?** Expand 「第一次使用？用内置演示任务开始」 on the
 new-task screen — one click creates a fictional after-sales-ticket task whose
@@ -152,7 +154,9 @@ first (0.6B has the smallest disk footprint):
 hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B
 ```
 
-In China, run `export HF_ENDPOINT=https://hf-mirror.com` first. Models downloaded
+In China, run `export HF_ENDPOINT=https://hf-mirror.com` first (if downloads still
+fail with the mirror set, try `https://huggingface.co` once — some networks redirect
+the mirror to the official hub). Models downloaded
 to `models/` are auto-discovered in the 「本机已准备的候选模型」 list — see
 [Agent setup and workflow](docs/agent-setup.md) for the full local-model guide.
 
@@ -179,16 +183,22 @@ python scripts/train_medical_entity.py --mac    # Apple Silicon
 python scripts/train_medical_entity.py          # 24GB GPU (full)
 
 # Custom dataset SFT
-python scripts/train_sft.py --train-file data/custom/my_data.jsonl
+python scripts/train_sft.py --dataset data/custom/my_data.jsonl
 
 # DPO preference optimization
 python scripts/train_dpo.py --quick-test
+
+# Master data matching (institution + product, messages format)
+python domains/master_data/scripts/train.py --mac-35-4b
 ```
 
 > 💡 **In China?** Set HF mirror to avoid download timeouts:
 > ```bash
 > export HF_ENDPOINT=https://hf-mirror.com
 > ```
+> Already set and still failing? Try the official hub once
+> (`export HF_ENDPOINT=https://huggingface.co`) — on some networks the mirror
+> redirects file requests to the official hub and the download library cannot follow.
 
 ### CLI Commands
 
@@ -344,18 +354,20 @@ python scripts/registry_cli.py info \
 
 ## 📊 Dashboard Tour
 
-Eight pages covering the full ML lifecycle — business goal through chatting with the result:
+Nine pages covering the full ML lifecycle — business goal through chatting with the result. The sidebar groups them into 业务任务 / 训练与证据 / 模型管理 / 数据工具:
 
 | Page | What you do there |
 |------|-------------------|
+| 🗂️ **任务总览 (Task overview)** | Landing page — your tasks with their next action and recorded evidence; open a task to continue where it stopped |
 | 🎯 **目标与数据 (Goal & Data)** | Start here — the agent-assisted workflow above: describe the goal, upload samples, review the Agent's diagnosis and real transformation previews, confirm full data and partitions, launch training, compare baseline vs fine-tuned, read bad-case evidence, drive the next round and final acceptance; every step also available via `scripts/data_intake.py` |
-| 🧪 **Training Lab** | Pick preset (⚡ Quick / 🔥 Standard / 🚀 Full) → configure hyperparams → launch → watch live loss curves; dataset pre-filled automatically when sent from Data Wizard; submit-time **dataset preflight** blocks nonexistent paths / wrong formats (with a fix suggestion) before a single GPU-minute is wasted; a 🔍 **preview station** inspects any local dataset on demand (format + record count + first 3 samples) — no submit needed; finished runs show a 🧭 **next-steps panel** with a **one-click merge** button (adapter → standalone model in `outputs/merged/`, idempotent — already-merged runs show a ✅ and link straight to Chat) plus evaluate/register commands instead of a dead-end ✅ |
-| 📈 **Experiments** | Browse all MLflow runs, filter by status/model, compare params, view metric diffs |
-| 🎯 **Evaluation** | Domain-specific charts: accuracy by difficulty, entity type breakdown, calibration curves |
-| ⚖️ **Model Comparison** | Side-by-side metric deltas, auto-generated executive summary, cost estimation |
-| 🗃️ **Model Registry** | Registered versions with lineage, champion/challenger aliases, legacy stage transitions |
-| 🧙 **Data Wizard** | Upload CSV/Excel/JSONL → confirm column mapping → one-click training-set generation with 7 quality checks (see above) → **send to Training Lab without touching a terminal** |
-| 💬 **Chat** | Talk to any training artifact — pick an adapter from `outputs/` (base model auto-read from `adapter_config.json`) or a merged model / any base, load it in-process (adapter merged on the fly), and chat with **token-by-token streaming** (first token in ~1s, not after the whole generation); system prompt, temperature, thinking-mode controls included |
+| 🧪 **训练实验室 (Training Lab)** | Pick preset (⚡ Quick / 🔥 Standard / 🚀 Full) → configure hyperparams → launch → watch live loss curves; dataset pre-filled automatically when sent from Data Wizard; submit-time **dataset preflight** blocks nonexistent paths / wrong formats (with a fix suggestion) before a single GPU-minute is wasted; a 🔍 **preview station** inspects any local dataset on demand (format + record count + first 3 samples) — no submit needed; finished runs show a 🧭 **next-steps panel** with a **one-click merge** button (adapter → standalone model in `outputs/merged/`, idempotent — already-merged runs show a ✅ and link straight to Chat) plus evaluate/register commands instead of a dead-end ✅ |
+| 📈 **实验记录 (Experiments)** | Browse all MLflow runs, filter by status/model, compare params, view metric diffs |
+| 🎯 **评测证据 (Evaluation)** | Domain-specific charts: accuracy by difficulty, entity type breakdown, calibration curves |
+| ⚖️ **模型对照 (Model Comparison)** | Side-by-side metric deltas, auto-generated executive summary, cost estimation |
+| 🗃️ **模型与版本 (Model Registry)** | Registered versions with lineage, champion/challenger aliases, legacy stage transitions |
+| 🧙 **数据向导 (Data Wizard)** | Upload CSV/Excel/JSONL → confirm column mapping → one-click training-set generation with 7 quality checks (see above) → **send to Training Lab without touching a terminal** |
+| 💬 **模型试用 (Chat)** | Talk to any training artifact — pick an adapter from `outputs/` (base model auto-read from `adapter_config.json`) or a merged model / any base, load it in-process (adapter merged on the fly), and chat with **token-by-token streaming**; system prompt, temperature, thinking-mode controls included |
+| 📚 **示例与历史 (Examples & history)** | Read-only public experiment archive — how sample data enters the model, what happened during training, and whether the exported model answers the same way; needs no local model or MLflow |
 
 ```bash
 pip install -e ".[ui]"
@@ -398,10 +410,10 @@ Fine-tune Qwen3 to normalize drug names and hospital names — with **difficulty
 ## 📁 Project Structure
 
 ```
-4bit-QLoRA-post-training/
+TuneSmith/
 ├── config/                 # Configs + presets + model registry
 │   ├── base.py             # Model / training / LoRA / logging configs
-│   ├── sft.py  dpo.py      # Technique-specific presets
+│   ├── sft.py  dpo.py  grpo.py   # Technique-specific configs
 │   ├── models.yaml         # VRAM table + LoRA target modules
 │   └── domains/            # Domain training presets
 ├── src/
@@ -418,7 +430,8 @@ Fine-tune Qwen3 to normalize drug names and hospital names — with **difficulty
 ├── ui/                     # Streamlit dashboard
 │   ├── app.py              # Entry point
 │   ├── components/         # Reusable charts, filters, adapters
-│   └── views/              # 9 explicitly registered dashboard views
+│   ├── components/        # incl. workspace.py (task overview) + shell
+│   └── views/              # 8 explicitly registered view scripts
 ├── domains/                # Self-contained domain modules
 ├── scripts/                # CLI entry points (train/eval/merge)
 ├── notebooks/              # Educational Jupyter notebooks
@@ -433,19 +446,23 @@ Fine-tune Qwen3 to normalize drug names and hospital names — with **difficulty
 ### Training Presets
 
 ```python
-# config/sft.py
-QUICK_TEST = TrainingConfig(
-    model_name="Qwen/Qwen3-0.6B",
-    lora_r=16, lora_alpha=32,
-    max_samples=100, num_epochs=1,
-)
-
-STANDARD = TrainingConfig(
-    model_name="Qwen/Qwen3-4B",
-    lora_r=32, lora_alpha=64,
-    max_samples=5000, num_epochs=3,
+# config/domains/medical_entity.py — one preset per hardware target
+MEDICAL_ENTITY_MAC_1B_CONFIG = SFTConfig(
+    model=ModelConfig(
+        name="Qwen/Qwen3-1.7B",
+        quantization_bits=None,        # bf16 on Apple Silicon (QLoRA is CUDA-only)
+        max_length=512,
+        torch_dtype="bfloat16",
+    ),
+    lora=LoRAConfig(r=16, lora_alpha=32, ...),
+    ...
 )
 ```
+
+Presets: `mac` (Qwen3-14B), `mac-8b`, `mac-2b` (Qwen3.5-2B), `mac-1b` (fastest),
+`mac-35-4b`, `mac-small`, `poc` (4-bit, 8GB NVIDIA), `full` — selected by the
+matching `train-domain` flag. The dashboard's Training Lab presets (⚡ Quick /
+🔥 Standard / 🚀 Full) are set in the page, not in `config/sft.py`.
 
 ### Environment Variables
 
@@ -470,6 +487,8 @@ python scripts/train_medical_entity.py --poc  # Uses Qwen3-4B with reduced seq l
 **Model downloads stuck (China)**
 ```bash
 export HF_ENDPOINT=https://hf-mirror.com
+# Still failing with a `LocalEntryNotFoundError` in the log? Try the official hub once:
+export HF_ENDPOINT=https://huggingface.co
 ```
 
 **Apple Silicon slower than expected**
@@ -503,7 +522,7 @@ python scripts/launch_dashboard.py  # Starts both MLflow + Streamlit
 - [x] Cross-platform training (NVIDIA / Apple Silicon / CPU)
 - [x] Semantic safety layer: blind label verification, contrast checks, learnability probe, scenario matrix regression
 - [x] SFT + DPO + GRPO + Domain Adaptation
-- [x] Streamlit dashboard (8 pages) + MLflow tracking + Model Registry
+- [x] Streamlit dashboard (9 pages) + MLflow tracking + Model Registry
 - [x] Distributed training (FSDP / DeepSpeed / DDP)
 - [x] Medical entity + master data domain showcases
 - [x] Difficulty-stratified evaluation
@@ -548,7 +567,7 @@ If this project helped you fine-tune on budget hardware, please ⭐ star the rep
 - **语义安全层(与任务类型无关)**:盲标核验(隐藏答案让用户自己标)、对比核验(配对选择,防盲点头)、可学性探针(训练前探明可学性)、确定性门禁——业务语义判断不静默通过;场景矩阵持续回归输入形态边界(编码、宽表、混合类型、标点变体等)
 - **跨平台训练**:自动检测 NVIDIA GPU(4-bit QLoRA)/ Apple Silicon(bf16 MPS)/ CPU
 - **四种后训练技术**:SFT(监督微调)、DPO(直接偏好优化)、GRPO(组相对策略优化,可插拔奖励)、领域适配
-- **Streamlit 全生命周期面板**:目标与数据 → 配置训练 → 监控 → 评估 → 对比 → 对话,8 个页面
+- **Streamlit 全生命周期面板**:目标与数据 → 配置训练 → 监控 → 评估 → 对比 → 对话,9 个页面
 - **MLflow 实验追踪**:自动记录指标、参数对比、运行历史
 - **领域适配系统**:内置医疗实体匹配示范(中文药品名/医院名归一化)
 - **难度分层评测**:简单/中等/困难三档,带置信度校准
@@ -567,13 +586,13 @@ python scripts/launch_dashboard.py
 # 打开 http://localhost:8501
 ```
 
-打开页面后进入「🧩 从业务目标和数据开始」:第一次使用可展开「第一次使用？用内置演示任务开始」一键创建虚构售后工单任务,全程不需要任何 API 密钥就能走到训练前检查。要继续走到微调训练,先准备一个本地基础模型(0.6B 磁盘占用最小):
+打开页面后先到「任务总览」(任务、下一步动作和已有证据都在这里),点「目标与数据」新建或继续任务:第一次使用可展开「第一次使用？用内置演示任务开始」一键创建虚构售后工单任务,全程不需要任何 API 密钥就能走到训练前检查。要继续走到微调训练,先准备一个本地基础模型(0.6B 磁盘占用最小):
 
 ```bash
 hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B
 ```
 
-国内网络先执行 `export HF_ENDPOINT=https://hf-mirror.com`。下载到 `models/` 后,「用当前数据微调模型」区的「本机已准备的候选模型」会自动发现它;准备本地模型的完整说明见 [Agent setup and workflow](docs/agent-setup.md)。
+国内网络先执行 `export HF_ENDPOINT=https://hf-mirror.com`;已经设着镜像仍失败(日志里有 `LocalEntryNotFoundError`),就换成 `https://huggingface.co` 试一次。下载到 `models/` 后,「用当前数据微调模型」区的「本机已准备的候选模型」会自动发现它;准备本地模型的完整说明见 [Agent setup and workflow](docs/agent-setup.md)。
 
 ### 显存参考
 
@@ -585,7 +604,7 @@ hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B
 | Qwen3-8B | ~6.0 GB | ~8 GB |
 | Qwen3-14B | 需 16GB+ | ~14 GB |
 
-> 💡 国内用户加镜像:`export HF_ENDPOINT=https://hf-mirror.com`
+> 💡 国内用户加镜像:`export HF_ENDPOINT=https://hf-mirror.com`;设了仍失败就换 `https://huggingface.co` 试一次(有的网络下镜像站会整站跳转)。
 
 ---
 

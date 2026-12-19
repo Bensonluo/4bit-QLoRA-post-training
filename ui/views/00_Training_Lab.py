@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
 import sys
 from contextlib import suppress
@@ -42,39 +43,119 @@ _RESUBMIT_HINT = "表单里的改动要点「开始训练」才生效；改好�
 _GRPO_REWARD_FIELDS = {"accuracy": "answer", "cosine": "reference"}
 
 
-def _show_dpo_lengths(report: DPOLengthReport, max_length: int) -> None:
+MAX_LENGTH_STEP = 64
+MAX_LENGTH_LIMIT = 8192
+ADVANCED_TOGGLE_KEY = "lab_advanced"
+
+
+def length_that_fits(*longest: int) -> int | None:
+    """能放下这些长度的最小合法「最大长度」（步长 64 的整数倍）；超过上限就放不下。"""
+    need = max(longest)
+    fit = -(-need // MAX_LENGTH_STEP) * MAX_LENGTH_STEP
+    return fit if fit <= MAX_LENGTH_LIMIT else None
+
+
+def _apply_length(value: int) -> None:
+    """「调到这个长度」按钮的点击回调：回调先于脚本运行，这时才能改控件值。
+
+    同时展开高级参数：收起时脚本用的是预设长度、不读那个控件，不展开的话提示说
+    「调到了」而提交的仍是旧值。
+    """
+    st.session_state[LENGTH_INPUT_KEY] = value
+    st.session_state[ADVANCED_TOGGLE_KEY] = True
+    st.session_state["_length_applied"] = value
+
+
+def _length_button(fit: int) -> None:
+    action_button(f"把最大长度调到 {fit}", key="len_fit_btn", on_click=_apply_length, args=(fit,))
+
+
+def _show_dpo_lengths(report: DPOLengthReport, max_length: int, model_name: str) -> None:
     """DPO 的问题截到最大长度的三分之一，两个回答各截到最大长度（与训练时同一套规则）。"""
+    fit = length_that_fits(report.worst_completion, 3 * report.worst_prompt)
     if report.prompts_over or report.completions_over:
         st.warning(
-            f"长度检查：前 {report.n_checked} 条里，{report.prompts_over} 条的问题超过 "
+            f"长度检查（用 {model_name} 的分词器）：前 {report.n_checked} 条里，{report.prompts_over} 条的问题超过 "
             f"{report.prompt_limit} tokens（最大长度的三分之一；最长 {report.worst_prompt} tokens），"
             f"{report.completions_over} 个回答超过 {max_length} tokens。"
             f"训练时问题或回答的结尾会被截掉——问题被截时，模型看到的是半截问题。"
-            f"修法：在「高级参数」里调大最大长度，或精简这些样本。"
+            + (
+                f"调到 {fit} tokens 就能放下前 {report.n_checked} 条里最长的问题和回答"
+                f"（在「高级参数」里改）。"
+                if fit
+                else "最长的样本超出可设的最大长度 8192，只能精简这些样本。"
+            )
         )
+        if fit:
+            _length_button(fit)
     else:
         st.caption(
-            f"长度检查：前 {report.n_checked} 条的问题都不超过 {report.prompt_limit} tokens，"
+            f"长度检查（用 {model_name} 的分词器）：前 {report.n_checked} 条的问题都不超过 "
+            f"{report.prompt_limit} tokens，"
             f"回答都不超过 {max_length} tokens。"
         )
 
 
 def _check_lengths(
-    dataset_path: str, model_name: str, max_length: int, technique: str = "sft"
+    dataset_path: str,
+    model_name: str,
+    max_length: int,
+    technique: str = "sft",
+    *,
+    allow_download: bool = False,
+    download: bool = False,
 ) -> None:
     """SFT / DPO：用所选底座的分词器数一遍样本长度，超过上限的部分训练时会被截掉。
 
-    只读本机已有的分词器，不联网下载；找不到就说明没做，不猜。
+    默认只读本机已有的分词器，不联网；找不到就说明没做，不猜。在线模型名可以由用户
+    点按钮下载分词器（只下分词器文件）；allow_download 只在「体检」按钮下开放。
     """
-    try:
-        from src.workbench.training_preflight import load_local_tokenizer
+    from src.data.length_check import (
+        DEFAULT_HF_ENDPOINT,
+        download_tokenizer,
+        looks_like_repo_id,
+    )
+    from src.workbench.training_preflight import load_local_tokenizer
 
+    tokenizer = None
+    with suppress(Exception):  # 没缓存、路径不对、文件损坏——都只是「这次查不了」
         tokenizer = load_local_tokenizer(model_name)
-    except Exception:  # 没缓存、路径不对、文件损坏——都只是「这次查不了」
+    if tokenizer is None and download:
+        try:
+            with st.spinner(f"正在下载「{model_name}」的分词器（只下分词器，不下载模型）…"):
+                endpoint = download_tokenizer(model_name)
+            tokenizer = load_local_tokenizer(model_name)
+            first = os.environ.get("HF_ENDPOINT") or DEFAULT_HF_ENDPOINT
+            if endpoint != first:
+                st.info(
+                    f"{first} 连不上，分词器改从 {endpoint} 下载成功。"
+                    "训练启动时用的也是这个地址；如果下载模型失败，启动面板前先执行 "
+                    "`export HF_ENDPOINT=https://huggingface.co`。"
+                )
+        except Exception as exc:  # 网络、镜像、名称写错——如实说，体检结论不受影响
+            reason = (str(exc) or type(exc).__name__)[:300]
+            # 库的报错常以句号结尾：有标点就接一个空格，没有才补中文句号
+            end = " " if reason[-1:] in (".", "。", "!", "?") else "。"
+            st.error(
+                f"分词器下载失败：{reason}{end}"
+                f"检查网络和模型名；国内网络默认走 hf-mirror.com，也可以自己设置 HF_ENDPOINT。"
+            )
+    if tokenizer is None:
         st.caption(
-            f"没有做长度检查：本机找不到「{model_name}」的分词器（这里不联网下载）。"
-            f"训练时超长的样本仍会被截掉结尾。"
+            f"没有做长度检查：本机找不到「{model_name}」的分词器。训练时超长的样本仍会被截掉结尾。"
         )
+        if not (allow_download and looks_like_repo_id(model_name)):
+            return
+        # 记下这次的检查对象：下载按钮只在点了「体检」的那一跑出现，而按钮点下去的
+        # 那一跑「体检」并没有被点——所以要记住对象，下一跑把按钮再画出来。
+        st.session_state["_length_offer"] = (dataset_path, model_name, max_length, technique)
+        if action_button(
+            "⬇️ 下载分词器并检查长度",
+            key="len_dl_btn",
+            help="只下载分词器文件（通常几 MB），不下载模型；下载后留在本机缓存里，"
+            "训练时直接复用。国内网络默认走 hf-mirror.com。",
+        ):
+            _check_lengths(dataset_path, model_name, max_length, technique, download=True)
         return
     from src.data.length_check import (
         MAX_RECORDS_CHECKED,
@@ -90,21 +171,35 @@ def _check_lengths(
     try:
         with st.spinner(f"正在用 {model_name} 的分词器检查样本长度…"):
             if technique == "dpo":
-                _show_dpo_lengths(report_dpo_lengths(records, tokenizer, max_length), max_length)
+                _show_dpo_lengths(
+                    report_dpo_lengths(records, tokenizer, max_length), max_length, model_name
+                )
                 return
             report = report_lengths(records, tokenizer, max_length)
+            fit = length_that_fits(report.worst)
     except Exception as exc:  # 分词器与数据不配（缺结束标记等）：不影响体检结论
         st.caption(f"没有做长度检查：分词器用不了（{type(exc).__name__}）。")
         return
     if report.over:
         st.warning(
-            f"长度检查：前 {report.n_checked} 条里有 {len(report.over)} 条超过最大长度 "
+            f"长度检查（用 {model_name} 的分词器）：前 {report.n_checked} 条里有 "
+            f"{len(report.over)} 条超过最大长度 "
             f"{max_length} tokens（最长的一条 {report.worst} tokens）。训练时超出的结尾会被截掉，"
-            f"也就是回答的后半段和结束标记学不到。修法：在「高级参数」里把最大长度调大"
-            f"（显存占用会随之增加），或精简这些样本。"
+            f"也就是回答的后半段和结束标记学不到。"
+            + (
+                f"调到 {fit} tokens 就能放下前 {report.n_checked} 条里最长的一条"
+                f"（在「高级参数」里改，显存占用会随之增加）；或者精简这些样本。"
+                if fit
+                else "最长的一条超出可设的最大长度 8192，只能精简这些样本。"
+            )
         )
+        if fit:
+            _length_button(fit)
     else:
-        st.caption(f"长度检查：前 {report.n_checked} 条都不超过 {max_length} tokens。")
+        st.caption(
+            f"长度检查（用 {model_name} 的分词器）：前 {report.n_checked} 条都不超过 "
+            f"{max_length} tokens。"
+        )
 
 
 def _note_small_dataset(
@@ -158,9 +253,23 @@ _FAILURE_TRIAGE: list[tuple[tuple[str, ...], str, str]] = [
         '4-bit 量化仅 CUDA 可用（MPS/CPU 会自动切 bf16）；缺依赖用 `pip install -e ".[ui]"` 补齐。',
     ),
     (
-        ("connectionerror", "timed out", "huggingface.co", "hf-mirror"),
+        ("gated repo", "401", "restricted", "you are trying to access a gated"),
+        "模型需要登录授权",
+        "这个模型在 Hugging Face 上要先同意协议并登录：执行 `hf auth login`（或到模型主页申请"
+        "访问权），再重新启动。",
+    ),
+    (
+        ("localentrynotfounderror", "cannot find the requested files in the local cache"),
+        "模型或分词器没下载下来（镜像站连不上或跳转）",
+        "日志里的地址是 hf-mirror.com 时，说明镜像站把请求跳转到了官方站而下载库跟不过去："
+        "启动面板前先试 `export HF_ENDPOINT=https://huggingface.co`；官方站连不上再换回 "
+        "`https://hf-mirror.com`。也可以先手动下载：`hf download <模型名> --local-dir models/<名字>`。",
+    ),
+    (
+        ("connectionerror", "timed out", "readtimeout", "huggingface.co", "hf-mirror"),
         "模型下载/网络问题",
-        "国内网络先设 `export HF_ENDPOINT=https://hf-mirror.com` 再启动。",
+        "国内网络先设 `export HF_ENDPOINT=https://hf-mirror.com` 再启动；已经设着镜像仍失败，"
+        "就换成 `https://huggingface.co` 试一次（有的网络下镜像站会整站跳转）。",
     ),
 ]
 
@@ -549,6 +658,7 @@ with tab_configure:
                 "高级参数",
                 value=False,
                 help="默认隐藏专家参数（学习率/批大小/LoRA 等），预设值即可开跑；需要精调时展开。",
+                key=ADVANCED_TOGGLE_KEY,
             )
 
         # 高级隐藏时的预设兜底（上面临近的 GRPO 机制同一范式）：config_dict
@@ -572,40 +682,38 @@ with tab_configure:
             st.caption("数据还没准备好？原始表格用数据向导；业务目标从「目标与数据」页开始。")
             if st.button("🚪 去目标与数据", type="tertiary"):
                 st.switch_page("views/07_Data_Intake.py")
+        # 底座下拉同样放在表单外（与技术单选、高级开关同理）：表单内的控件要到提交
+        # 才生效，「体检」读到的是上一次的底座，换了模型也检查不到新模型。
+        c1, c2 = st.columns([3, 1], vertical_alignment="bottom")
+        with c1:
+            model_options_list = list(MODEL_OPTIONS.keys())
+            # 预检用的 tokenizer 是下拉里的可选底座时选中它；本机目录等
+            # 选不到的标识不改底座（预检只证明该 tokenizer 本地可载）。
+            # 对话页交接带来的底座(被纠正的模型用的那个):下拉里选得到就预先选它
+            _corrections_base = (corrections_handoff_state or {}).get("base_model") or ""
+            if _corrections_base in model_options_list:
+                st.caption(f"底座预先选成 `{_corrections_base}`：和被纠正的那个模型是同一个底座。")
+            preflight_base = (
+                preflight_handoff.model_name
+                if preflight_handoff is not None and preflight_handoff.model_name in MODEL_OPTIONS
+                else _corrections_base
+                if _corrections_base in model_options_list
+                else (p_model if p_model in model_options_list else model_options_list[0])
+            )
+            model_name = st.selectbox(
+                "底座模型",
+                model_options_list,
+                index=model_options_list.index(preflight_base),
+                format_func=lambda x: f"{x} ({MODEL_OPTIONS[x]})",
+            )
+        with c2:
+            if not is_cuda:
+                st.badge("全精度", color="blue")
+            else:
+                st.badge("4-bit QLoRA", color="green")
+
         with st.form("training_config"):
             st.subheader("模型与数据")
-            c1, c2 = st.columns([3, 1])
-            with c1:
-                model_options_list = list(MODEL_OPTIONS.keys())
-                # 预检用的 tokenizer 是表单里的可选底座时选中它；本机目录等
-                # 选不到的标识不改底座（预检只证明该 tokenizer 本地可载）。
-                # 对话页交接带来的底座(被纠正的模型用的那个):表单里选得到就预先选它
-                _corrections_base = (corrections_handoff_state or {}).get("base_model") or ""
-                if _corrections_base in model_options_list:
-                    st.caption(
-                        f"底座预先选成 `{_corrections_base}`：和被纠正的那个模型是同一个底座。"
-                    )
-                preflight_base = (
-                    preflight_handoff.model_name
-                    if preflight_handoff is not None
-                    and preflight_handoff.model_name in MODEL_OPTIONS
-                    else _corrections_base
-                    if _corrections_base in model_options_list
-                    else (p_model if p_model in model_options_list else model_options_list[0])
-                )
-                model_name = st.selectbox(
-                    "底座模型",
-                    model_options_list,
-                    index=model_options_list.index(preflight_base),
-                    format_func=lambda x: f"{x} ({MODEL_OPTIONS[x]})",
-                )
-            with c2:
-                st.markdown("<div style='padding-top:1.8rem'></div>", unsafe_allow_html=True)
-                if not is_cuda:
-                    st.badge("全精度", color="blue")
-                else:
-                    st.badge("4-bit QLoRA", color="green")
-
             # key 模式：Data Wizard 交接时可从 session_state 预填（见 05_Data_Wizard 收尾）
             dataset = st.text_input(
                 "数据集（在线名称或本地路径）",
@@ -833,6 +941,11 @@ with tab_configure:
                 f"最多 {max_samples:,} 条 · {epochs} 轮 · 长度 {max_length} tokens"
                 + (" · 样本较少，只够试跑流程" if dry_run else "")
             )
+            applied = st.session_state.pop("_length_applied", None)
+            if applied:
+                st.success(
+                    f"已把最大长度调到 {applied} tokens（在「高级参数」里可以再改），提交时生效。"
+                )
             st.caption("优化参数")
             st.write(
                 f"学习率 {lr_value:.0e} · LoRA r={lora_r} · 实际批大小 {batch_size * grad_accum}"
@@ -932,7 +1045,9 @@ with tab_configure:
                             pv_insp.n_records, limit=max_samples, already_noted=dry_run
                         )
                         if (technique == "sft" and pv_insp.fmt == "alpaca") or technique == "dpo":
-                            _check_lengths(pv_path, model_name, max_length, technique)
+                            _check_lengths(
+                                pv_path, model_name, max_length, technique, allow_download=True
+                            )
                         with st.spinner("正在读取样本预览…"):
                             pv_records, pv_err = load_preview_records(Path(pv_path), limit=3)
                         if pv_err:
@@ -960,6 +1075,13 @@ with tab_configure:
                                         st.markdown(
                                             f"**output**\n\n```\n{rec.get('output', '')}\n```"
                                         )
+        # 上一次体检没查成长度、且可以下载分词器时，把「下载」按钮留在页面上
+        offer = st.session_state.get("_length_offer")
+        if offer and not pv_check and offer[0] == pv_dataset.strip():
+            # 按表单现在的底座和最大长度查：体检之后换了底座，旧底座的「下载」按钮就不该留着
+            _check_lengths(
+                pv_dataset.strip(), model_name, max_length, offer[3], allow_download=True
+            )
 
     if submitted:
         try:

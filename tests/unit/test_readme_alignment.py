@@ -325,7 +325,8 @@ def test_readme_quick_start_pins_dashboard_main_path():
     assert "python -m venv venv && source venv/bin/activate" in quickstart
     assert 'pip install -e ".[ui]"' in quickstart
     assert "python scripts/launch_dashboard.py" in quickstart
-    assert "http://localhost:8501 and choose **目标与数据**" in quickstart
+    # 落地页是「任务总览」(ui/app.py 的 default 页),「目标与数据」从那里进入
+    assert "lands on **任务总览**" in quickstart and "open **目标与数据** directly" in quickstart
     assert "[Agent setup and workflow](docs/agent-setup.md)" in quickstart
 
 

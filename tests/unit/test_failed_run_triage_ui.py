@@ -66,7 +66,43 @@ def test_diagnose_matches_data_and_multi_signatures_in_order():
     assert [d for d, _ in both] == ["显存/内存不足", "依赖/环境问题"], (
         f"多命中必须按签名表序:{[d for d, _ in both]}"
     )
-    assert len(triage) == 4, f"签名表四类(显存/数据/依赖/网络)不得静默增删:{len(triage)}"
+    assert len(triage) == 6, f"签名表六类不得静默增删:{len(triage)}"
+
+
+def test_diagnose_a_mirror_that_redirects_to_the_official_hub():
+    """真实日志（2026-12-19）：hf-mirror.com 把文件请求 308 到 huggingface.co，
+    huggingface_hub 不跟跨域跳转 → LocalEntryNotFoundError。对策不能只说「去设镜像」
+    ——用户本来就设着镜像。"""
+    _, diagnose = _load_triage()
+    log = (
+        "requests.exceptions.ConnectionError: HEAD https://hf-mirror.com/Qwen/Qwen3-0.6B/"
+        "resolve/main/config.json \n"
+        "huggingface_hub.errors.LocalEntryNotFoundError: An error happened while trying to "
+        "locate the file on the Hub and we cannot find the requested files in the local cache"
+    )
+    hits = diagnose(log)
+    assert hits and "镜像" in hits[0][0], hits
+    assert "https://huggingface.co" in hits[0][1] and "hf download" in hits[0][1]
+    assert [d for d, _ in hits][1:] == ["模型下载/网络问题"], hits
+
+
+def test_diagnose_a_gated_model_needing_login():
+    _, diagnose = _load_triage()
+    for log in (
+        "OSError: You are trying to access a gated repo, but the user does not appear "
+        "to be logged in",
+        "401 Client Error: Unauthorized for url: https://huggingface.co/meta-llama",
+    ):
+        hits = diagnose(log)
+        assert hits and hits[0][0] == "模型需要登录授权", (log, hits)
+        assert "hf auth login" in hits[0][1]
+
+
+def test_diagnose_a_plain_network_failure_keeps_the_mirror_advice():
+    _, diagnose = _load_triage()
+    hits = diagnose("urllib3.exceptions.ReadTimeoutError: Read timed out.")
+    assert [d for d, _ in hits] == ["模型下载/网络问题"], hits
+    assert "hf-mirror.com" in hits[0][1]
 
 
 def test_diagnose_clean_or_empty_log_returns_no_hits():
