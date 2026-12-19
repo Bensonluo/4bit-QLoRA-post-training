@@ -254,7 +254,24 @@ def test_submit_notes_a_small_run_for_an_online_dataset(tmp_path, monkeypatch):
     box.set_value(12).run()
     next(b for b in page.button if b.label == "🚀 开始训练").click().run()
     assert not page.exception and not page.error, [e.value for e in page.error]
-    assert any("12 条" in c.value and "试跑" in c.value for c in page.caption)
+    line = next(m.value for m in page.markdown if "最多" in m.value and "条" in m.value)
+    assert "12 条" in line and "试跑" in line
+    # 摘要行已经说了「只够试跑」，下面不再重复一句
+    assert not any("试跑" in c.value for c in page.caption)
+
+
+def test_submit_gives_the_real_count_when_the_summary_said_nothing(tmp_path, monkeypatch):
+    """上限 1000 时摘要行没有提示；文件只有 3 条的话，提交后补一句实际用到的条数。"""
+    path = tmp_path / "tiny.json"
+    _write(path, [{"instruction": "问", "output": "答"}] * 3)
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    launches: list = []
+    _stub_runner(monkeypatch, launches)
+    next(t for t in page.text_input if "运行名" in t.label).input("sft_tiny")
+    next(t for t in page.text_input if "数据集" in t.label).input(str(path)).run()
+    next(b for b in page.button if b.label == "🚀 开始训练").click().run()
+    assert not page.exception and not page.error, [e.value for e in page.error]
+    assert any("3 条" in c.value and "试跑" in c.value for c in page.caption)
 
 
 def test_config_summary_warns_about_a_dry_run_size_before_submitting(tmp_path, monkeypatch):
@@ -275,3 +292,132 @@ def test_config_summary_has_no_dry_run_words_for_a_full_run(tmp_path, monkeypatc
     box.set_value(101).run()
     line = next(m.value for m in page.markdown if "最多" in m.value and "条" in m.value)
     assert "试跑" not in line
+
+
+class _CharTokenizer:
+    eos_token_id = 9
+    pad_token_id = 9
+
+    def __call__(self, text, **kwargs):
+        return {"input_ids": [1] * len(text), "attention_mask": [1] * len(text)}
+
+
+def _stub_tokenizer(monkeypatch, available: bool = True, tokenizer=None) -> None:
+    import src.workbench.training_preflight as module
+
+    def load(path, **kwargs):
+        if not available:
+            raise OSError("not found locally")
+        return tokenizer if tokenizer is not None else _CharTokenizer()
+
+    monkeypatch.setattr(module, "load_local_tokenizer", load)
+
+
+def _open_check_and_run(page, path: str):
+    box = next(t for t in page.text_input if "数据集路径" in t.label)
+    box.input(path).run()
+    _check_button(page)
+
+
+def test_length_check_warns_when_answers_would_be_cut_off(tmp_path, monkeypatch):
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _stub_tokenizer(monkeypatch)
+    _open_check_and_run(page, str(path))
+    assert not page.exception, [e.message for e in page.exception]
+    assert page.success and page.warning
+    warning = page.warning[0].value
+    assert "1 条超过" in warning and "最大长度 512" in warning and "高级参数" in warning
+
+
+def test_length_check_is_a_quiet_caption_when_everything_fits(tmp_path, monkeypatch):
+    path = tmp_path / "short.json"
+    _write(path, [{"instruction": "问", "output": "答"}] * 2)
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _stub_tokenizer(monkeypatch)
+    _open_check_and_run(page, str(path))
+    assert not page.exception and page.success
+    assert not page.warning
+    assert any("长度检查" in c.value and "512" in c.value for c in page.caption)
+
+
+def test_length_check_says_so_when_the_tokenizer_is_not_on_this_machine(tmp_path, monkeypatch):
+    path = tmp_path / "short.json"
+    _write(path, [{"instruction": "问", "output": "答"}] * 2)
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    _stub_tokenizer(monkeypatch, available=False)
+    _open_check_and_run(page, str(path))
+    assert not page.exception and page.success and not page.warning
+    assert any("没有做长度检查" in c.value for c in page.caption)
+
+
+def test_submit_shows_the_length_warning_even_if_the_check_box_was_never_opened(
+    tmp_path, monkeypatch
+):
+    """不展开体检框直接点「开始训练」：超长样本的警告也要出现（不拦，照常启动）。"""
+    path = tmp_path / "long.json"
+    _write(
+        path, [{"instruction": "问", "output": "答" * 600}, {"instruction": "问", "output": "短"}]
+    )
+    page = _technique_page(tmp_path, monkeypatch, "SFT")
+    launches: list = []
+    _stub_runner(monkeypatch, launches)
+    _stub_tokenizer(monkeypatch)
+    next(t for t in page.text_input if "运行名" in t.label).input("sft_long")
+    next(t for t in page.text_input if "数据集" in t.label).input(str(path)).run()
+    next(b for b in page.button if b.label == "🚀 开始训练").click().run()
+    assert not page.exception and not page.error, [e.value for e in page.error]
+    assert launches, "有超长样本也照常启动"
+    assert page.warning and "1 条超过最大长度 512" in page.warning[0].value
+
+
+def _dpo_pair(prompt_n: int, answer_n: int) -> dict:
+    return {"prompt": "问" * prompt_n, "chosen": "好" * answer_n, "rejected": "差" * answer_n}
+
+
+def test_dpo_check_warns_when_the_question_itself_would_be_cut(tmp_path, monkeypatch):
+    path = tmp_path / "pairs.json"
+    _write(path, [_dpo_pair(400, 20), _dpo_pair(10, 20)])  # 问题上限是 512 的三分之一 = 170
+    page = _technique_page(tmp_path, monkeypatch, "DPO")
+    _stub_tokenizer(monkeypatch, tokenizer=_ListTokenizer())
+    _open_check_and_run(page, str(path))
+    assert not page.exception, [e.message for e in page.exception]
+    assert page.success and page.warning
+    assert (
+        "1 条的问题超过 170 tokens" in page.warning[0].value and "半截问题" in page.warning[0].value
+    )
+
+
+def test_dpo_submit_shows_the_same_warning(tmp_path, monkeypatch):
+    path = tmp_path / "pairs.json"
+    _write(path, [_dpo_pair(10, 900), _dpo_pair(10, 20)])  # 回答上限 512
+    page = _technique_page(tmp_path, monkeypatch, "DPO")
+    launches: list = []
+    _stub_runner(monkeypatch, launches)
+    _stub_tokenizer(monkeypatch, tokenizer=_ListTokenizer())
+    next(t for t in page.text_input if "运行名" in t.label).input("dpo_long")
+    next(t for t in page.text_input if "数据集" in t.label).input(str(path)).run()
+    next(b for b in page.button if b.label == "🚀 开始训练").click().run()
+    assert not page.exception and not page.error, [e.value for e in page.exception]
+    assert launches and page.warning
+    assert "2 个回答超过 512 tokens" in page.warning[0].value  # 好答、差答各一个
+
+
+class _ListTokenizer(_CharTokenizer):
+    def __call__(self, text, **kwargs):
+        if isinstance(text, list):
+            return {"input_ids": [[1] * len(t) for t in text]}
+        return {"input_ids": [1] * len(text), "attention_mask": [1] * len(text)}
+
+
+def test_grpo_has_no_length_check(tmp_path, monkeypatch):
+    """GRPO 的数据加载不做截断（max_length 只是为签名对齐），所以不查、也不说没查。"""
+    path = tmp_path / "prompts.json"
+    _write(path, [{"prompt": "问" * 900, "answer": "答"}] * 2)  # 默认奖励要 answer 字段
+    page = _technique_page(tmp_path, monkeypatch, "GRPO")
+    _open_check_and_run(page, str(path))
+    assert not page.exception and page.success
+    assert not page.warning and not any("长度检查" in c.value for c in page.caption)

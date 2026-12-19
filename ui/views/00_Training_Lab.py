@@ -7,6 +7,7 @@ import re
 import sys
 from contextlib import suppress
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
@@ -26,6 +27,9 @@ from ui.components.run_ids import TRAINING_MIN_PREFIX, distinct_run_id_prefixes
 from ui.components.shell import display_navigation
 from ui.config import CONFIGS_DIR, MLFLOW_TRACKING_URI, MODEL_OPTIONS, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit
+
+if TYPE_CHECKING:
+    from src.data.length_check import DPOLengthReport
 from ui.views._lab_tab import ACTIVITY_TAB, CONFIGURE_TAB, default_lab_tab
 
 logger = logging.getLogger("qlora")
@@ -38,11 +42,81 @@ _RESUBMIT_HINT = "表单里的改动要点「开始训练」才生效；改好�
 _GRPO_REWARD_FIELDS = {"accuracy": "answer", "cosine": "reference"}
 
 
-def _note_small_dataset(n_records: int | None, limit: int | None = None) -> None:
-    """样本很少时在「体检通过」下面补一句说明（不拦，由训练者自己判断）。"""
+def _show_dpo_lengths(report: DPOLengthReport, max_length: int) -> None:
+    """DPO 的问题截到最大长度的三分之一，两个回答各截到最大长度（与训练时同一套规则）。"""
+    if report.prompts_over or report.completions_over:
+        st.warning(
+            f"长度检查：前 {report.n_checked} 条里，{report.prompts_over} 条的问题超过 "
+            f"{report.prompt_limit} tokens（最大长度的三分之一；最长 {report.worst_prompt} tokens），"
+            f"{report.completions_over} 个回答超过 {max_length} tokens。"
+            f"训练时问题或回答的结尾会被截掉——问题被截时，模型看到的是半截问题。"
+            f"修法：在「高级参数」里调大最大长度，或精简这些样本。"
+        )
+    else:
+        st.caption(
+            f"长度检查：前 {report.n_checked} 条的问题都不超过 {report.prompt_limit} tokens，"
+            f"回答都不超过 {max_length} tokens。"
+        )
+
+
+def _check_lengths(
+    dataset_path: str, model_name: str, max_length: int, technique: str = "sft"
+) -> None:
+    """SFT / DPO：用所选底座的分词器数一遍样本长度，超过上限的部分训练时会被截掉。
+
+    只读本机已有的分词器，不联网下载；找不到就说明没做，不猜。
+    """
+    try:
+        from src.workbench.training_preflight import load_local_tokenizer
+
+        tokenizer = load_local_tokenizer(model_name)
+    except Exception:  # 没缓存、路径不对、文件损坏——都只是「这次查不了」
+        st.caption(
+            f"没有做长度检查：本机找不到「{model_name}」的分词器（这里不联网下载）。"
+            f"训练时超长的样本仍会被截掉结尾。"
+        )
+        return
+    from src.data.length_check import (
+        MAX_RECORDS_CHECKED,
+        report_dpo_lengths,
+        report_lengths,
+    )
+    from src.data.preflight import load_preview_records
+
+    records, err = load_preview_records(Path(dataset_path), limit=MAX_RECORDS_CHECKED)
+    if err:
+        st.caption(f"没有做长度检查：{err}")
+        return
+    try:
+        with st.spinner(f"正在用 {model_name} 的分词器检查样本长度…"):
+            if technique == "dpo":
+                _show_dpo_lengths(report_dpo_lengths(records, tokenizer, max_length), max_length)
+                return
+            report = report_lengths(records, tokenizer, max_length)
+    except Exception as exc:  # 分词器与数据不配（缺结束标记等）：不影响体检结论
+        st.caption(f"没有做长度检查：分词器用不了（{type(exc).__name__}）。")
+        return
+    if report.over:
+        st.warning(
+            f"长度检查：前 {report.n_checked} 条里有 {len(report.over)} 条超过最大长度 "
+            f"{max_length} tokens（最长的一条 {report.worst} tokens）。训练时超出的结尾会被截掉，"
+            f"也就是回答的后半段和结束标记学不到。修法：在「高级参数」里把最大长度调大"
+            f"（显存占用会随之增加），或精简这些样本。"
+        )
+    else:
+        st.caption(f"长度检查：前 {report.n_checked} 条都不超过 {max_length} tokens。")
+
+
+def _note_small_dataset(
+    n_records: int | None, limit: int | None = None, *, already_noted: bool = False
+) -> None:
+    """样本很少时补一句实际用到的条数（不拦，由训练者自己判断）。
+
+    already_noted：摘要行已经写了「只够试跑」时不再重复。
+    """
     from src.data.preflight import small_sample_note
 
-    note = small_sample_note(n_records, limit=limit)
+    note = None if already_noted else small_sample_note(n_records, limit=limit)
     if note:
         st.caption(note)
 
@@ -854,7 +928,11 @@ with tab_configure:
                                 f"体检通过：**{pv_insp.fmt}** 格式，{pv_insp.n_records} 条样本"
                                 f"（SFT 可直接训练）。"
                             )
-                        _note_small_dataset(pv_insp.n_records, limit=max_samples)
+                        _note_small_dataset(
+                            pv_insp.n_records, limit=max_samples, already_noted=dry_run
+                        )
+                        if (technique == "sft" and pv_insp.fmt == "alpaca") or technique == "dpo":
+                            _check_lengths(pv_path, model_name, max_length, technique)
                         with st.spinner("正在读取样本预览…"):
                             pv_records, pv_err = load_preview_records(Path(pv_path), limit=3)
                         if pv_err:
@@ -956,8 +1034,17 @@ with tab_configure:
 
             # 三种技术通用：这次实际用到多少条样本，很少的话说明一句（不拦）
             _note_small_dataset(
-                ds_insp.n_records if ds_insp is not None else None, limit=max_samples
+                ds_insp.n_records if ds_insp is not None else None,
+                limit=max_samples,
+                already_noted=dry_run,
             )
+            # 没展开体检框就直接提交的人，也要看到「有样本会被截掉结尾」（不拦）
+            from src.data.preflight import looks_like_local_path
+
+            if (technique == "sft" and ds_insp is not None and ds_insp.fmt == "alpaca") or (
+                technique == "dpo" and looks_like_local_path(dataset)
+            ):
+                _check_lengths(dataset, model_name, max_length, technique)
 
             CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
             config_path = CONFIGS_DIR / f"{run_name}.yaml"
