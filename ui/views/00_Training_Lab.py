@@ -377,7 +377,7 @@ with tab_configure:
     handoff = st.session_state.pop("wizard_handoff", None)
     if handoff:
         st.success(
-            f"数据集已从 **数据向导（Data Wizard）** 预填：`{handoff['path']}`"
+            f"数据集已从 **数据向导** 预填：`{handoff['path']}`"
             f"（train {handoff['samples']} 条，已通过 7 项数据体检）。"
             f"确认下方参数后点「开始训练」即可。"
         )
@@ -475,9 +475,7 @@ with tab_configure:
         # 原始表格的用户从这页看不到两扇数据门的存在（00/05 对 07 零提及，审计证
         # 实）。表单内禁普通按钮，路牌置于表单开始前。
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
-            st.caption(
-                "数据还没准备好？原始表格用数据向导（Data Wizard）；业务目标从「目标与数据」页开始。"
-            )
+            st.caption("数据还没准备好？原始表格用数据向导；业务目标从「目标与数据」页开始。")
             if st.button("🚪 去目标与数据", type="tertiary"):
                 st.switch_page("views/07_Data_Intake.py")
         with st.form("training_config"):

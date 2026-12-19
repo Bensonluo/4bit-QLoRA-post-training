@@ -20,6 +20,10 @@ h3 { font-size:.98rem!important; font-weight:600!important; }
 [data-testid="stForm"], [data-testid="stVerticalBlockBorderWrapper"] { border-radius:12px; }
 [data-testid="stMetricValue"] { font-size:1.6rem; }
 [data-testid="stExpander"] summary { font-size:.86rem; }
+[data-testid="stFileUploaderDropzone"] button p { font-size:0; }
+[data-testid="stFileUploaderDropzone"] button p::after { content:"选择文件"; font-size:.875rem; }
+[data-testid="stFileUploaderDropzoneInstructions"] span { font-size:0; }
+[data-testid="stFileUploaderDropzoneInstructions"] span::after { content:"单个文件不超过 500MB"; font-size:.75rem; }
 .st-key-ts-home>div { gap:1rem; }
 .st-key-ts-home [data-testid="stVerticalBlockBorderWrapper"] { border-color:var(--ts-line); }
 .ts-workflow { display:grid;grid-template-columns:repeat(5,minmax(0,1fr));list-style:none;padding:0!important;margin:1.1rem 0 .8rem;border:1px solid var(--ts-line);border-radius:12px;overflow:hidden; }

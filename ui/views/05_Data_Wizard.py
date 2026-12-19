@@ -18,10 +18,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import streamlit as st
 
 from ui.components.shell import display_navigation
+from ui.components.wizard_labels import template_label
 from ui.runtime import DISPLAY_ONLY, action_button, action_upload
 
-st.set_page_config(page_title="Data Wizard", page_icon="🧙", layout="wide")
-st.title("🧙 数据向导 · Data Wizard")
+st.set_page_config(page_title="数据向导", page_icon="🧙", layout="wide")
+st.title("🧙 数据向导")
 st.caption("原始表格 → 训练集：字段映射 · 候选构造 · 数据体检 · 防泄漏切分，全流程引导。")
 if DISPLAY_ONLY:
     display_navigation(
@@ -206,11 +207,12 @@ with st.expander("数据向导配置（只读）") if DISPLAY_ONLY else st.conta
         "entity_matching" if "entity_matching" in template_names else template_names[0]
     )
     template_name = st.selectbox(
-        "垂类模板",
+        "训练模板",
         template_names,
         index=template_names.index(default_template),
         key="wizard_template",
-        help="entity_matching=通用 Alpaca 选择题（默认）；医疗/主数据=已验证案例模板。",
+        format_func=template_label,
+        help="实体匹配=通用模板：给问题、从候选里选答案（默认）；医疗实体、主数据=按已验证案例做好的专用模板。",
     )
     template = get_template(template_name)
     with st.expander("模板说明"):
@@ -325,7 +327,7 @@ with st.expander("数据向导配置（只读）") if DISPLAY_ONLY else st.conta
             "预览基于前 3 行真实数据（负例池小，候选数可能少于设置值）——完整生成以第④步为准。"
         )
         for _i, _rec in enumerate(_pv["records"], 1):
-            with st.expander(f"样本 {_i}（试生成）"):
+            with st.expander(f"样本 {_i}（试生成）", expanded=True):
                 if "messages" in _rec:
                     for msg in _rec["messages"]:
                         label = {"system": "🧭 system", "user": "👤 user"}.get(

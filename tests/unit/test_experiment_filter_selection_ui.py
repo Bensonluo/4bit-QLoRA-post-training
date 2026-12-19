@@ -1,5 +1,6 @@
 """Clearing explicit experiment filters must not silently show every run."""
 
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -98,3 +99,20 @@ def test_run_id_in_the_caption_is_short_and_the_full_one_is_copyable(page):
     # 这里的运行未命名：标签是「未命名运行（aaaaaaaa）」，已经带了短 ID，小字不再重复
     assert "运行 ID：" not in caption and run_id[:8] in caption, caption
     assert any(run_id in code.value for code in page.code), "完整运行 ID 要能复制"
+
+
+def test_empty_multiselects_explain_themselves_in_chinese(page):
+    """R304：多选框清空后显示框架自带的英文「Choose options」。清空是有意义的操作
+    （状态、实验清空 = 不显示任何运行），占位文字要说明这一点。"""
+    boxes = {item.label: item for item in page.multiselect}
+    assert set(boxes) >= {"状态", "模型", "实验", "选择 2–5 个运行进行对比"}
+    for label, box in boxes.items():
+        text = box.placeholder
+        assert text and re.search(r"[\u4e00-\u9fff]", text), f"{label} 的占位文字是：{text!r}"
+
+
+def test_chat_compare_picker_has_a_chinese_placeholder():
+    source = (ROOT / "ui/views/06_Chat.py").read_text()
+    call = source[source.index('"选两份对比（先选的是甲，最多两份）"') :]
+    call = call[: call.index(")\n")]
+    assert "placeholder=" in call

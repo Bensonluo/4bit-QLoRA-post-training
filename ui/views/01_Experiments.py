@@ -162,6 +162,7 @@ with st.expander("🔍 筛选", expanded=False):
             statuses,
             default=statuses,
             format_func=_status_label,
+            placeholder="未选状态，不显示任何运行",
             help="只显示选中的状态；全部取消时没有匹配的运行。",
         )
     with f2:
@@ -171,7 +172,11 @@ with st.expander("🔍 筛选", expanded=False):
             else []
         )
         selected_models = st.multiselect(
-            "模型", model_vals, default=[], help="不选择时显示所有模型。"
+            "模型",
+            model_vals,
+            default=[],
+            placeholder="不选 = 全部模型",
+            help="不选择时显示所有模型。",
         )
     with f3:
         exp_names = [name for _, name in all_experiments]
@@ -179,6 +184,7 @@ with st.expander("🔍 筛选", expanded=False):
             "实验",
             exp_names,
             default=exp_names,
+            placeholder="未选实验，不显示任何运行",
             help="只显示选中的实验；全部取消时没有匹配的运行。",
         )
 
@@ -228,7 +234,11 @@ st.subheader("对比运行")
 run_ids = runs["run_id"].tolist()
 run_rows = runs.set_index("run_id", drop=False)
 selected = st.multiselect(
-    "选择 2–5 个运行进行对比", run_ids, format_func=run_label, max_selections=5
+    "选择 2–5 个运行进行对比",
+    run_ids,
+    format_func=run_label,
+    max_selections=5,
+    placeholder="还没选，选 2–5 个运行",
 )
 
 if len(selected) >= 2:

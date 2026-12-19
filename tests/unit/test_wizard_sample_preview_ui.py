@@ -16,6 +16,7 @@
 ④ 诚实性钉：预览行数局限 caption + 新数据载入时预览一并失效的源码钉。
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -112,3 +113,19 @@ def test_invalid_split_disables_preview_and_generation(monkeypatch, tmp_path):
     generate = next(item for item in page.button if "生成训练集" in item.label)
     assert preview.disabled and generate.disabled
     assert not (tmp_path / "outputs/wizard").exists()
+
+
+def test_preview_samples_are_open_without_an_extra_click(monkeypatch, tmp_path):
+    """R300：点了「试生成」是想看样本，样本却各自收在折叠框里，还得再点一次。
+    预览出来的样本默认展开。"""
+    page = _boot(monkeypatch, tmp_path)
+    _load_demo(page)
+    next(b for b in page.button if "试生成" in b.label).click().run()
+    assert not page.exception, [e.message for e in page.exception]
+    boxes = [e.label for e in page.get("expander") if "试生成" in e.label]
+    assert len(boxes) == 2, [e.label for e in page.get("expander")]
+    # AppTest 读不到展开状态（Expander 无 .expanded），退而钉住源码里的 expanded=True
+    source = (Path(__file__).parents[2] / "ui" / "views" / "05_Data_Wizard.py").read_text(
+        encoding="utf-8"
+    )
+    assert re.search(r'st\.expander\(f"样本 \{_i\}（试生成）", expanded=True\)', source)

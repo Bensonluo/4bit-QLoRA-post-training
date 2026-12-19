@@ -7,6 +7,7 @@ R130 轮审计证实：07 是首页推荐的旅程首步（hero 按钮 + 旅程�
 05 置于顶部 caption 后、依赖导入守卫前（无依赖时也可见）。
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,7 @@ def test_training_lab_signposts_guided_intake():
     page = _nav_and_run("views/00_Training_Lab.py")
     captions = " ".join(c.value for c in page.caption)
     assert "数据还没准备好" in captions, "路牌必须回应「表单里数据集从哪来」的即时困惑"
-    assert "目标与数据" in captions and "Data Wizard" in captions
+    assert "目标与数据" in captions and "数据向导" in captions
     button = next(b for b in page.button if b.label == DOOR_BUTTON)
     assert not button.disabled
     button.click().run()
@@ -54,3 +55,36 @@ def test_wizard_signposts_guided_intake():
     button.click().run()
     assert not page.exception, [e.message for e in page.exception]
     assert any(t.value == INTAKE_TITLE for t in page.title), "点击必须真实切到 07 数据入口"
+
+
+def test_every_page_sets_a_chinese_tab_title_matching_its_sidebar_name():
+    """R297：数据向导的页签写的是英文「Data Wizard」，侧边栏写的是「数据向导」。
+    每一页都在自己的脚本里设置页签标题（全站约定），标题要和导航里的页名一致。"""
+    nav = (UI / "app.py").read_text()
+    for path in sorted((UI / "views").glob("*.py")):
+        source = path.read_text()
+        if (
+            "st.navigation" in nav
+            and "st.Page(" not in source
+            and "st.set_page_config" not in source
+        ):
+            continue  # 不是独立页面（组件或辅助模块）
+        titles = re.findall(r'page_title="([^"]+)"', source)
+        assert titles, f"{path.name} 没有设置页签标题"
+        for title in titles:
+            assert title == "TuneSmith — 业务模型工作台" or re.search(r"[\u4e00-\u9fff]", title), (
+                f"{path.name} 的页签标题不是中文：{title}"
+            )
+
+
+def test_pages_call_the_data_wizard_by_its_sidebar_name():
+    """R303：侧边栏叫「数据向导」，页内却写「数据向导（Data Wizard）」「数据向导 · Data Wizard」。
+    同一个页面在全站只用一个名字。"""
+    views = Path(__file__).resolve().parents[2] / "ui" / "views"
+    offenders = {
+        f"{path.name}": mark
+        for path in sorted(views.glob("*.py"))
+        for mark in ("数据向导（Data Wizard）", "数据向导 · Data Wizard")
+        if mark in path.read_text()
+    }
+    assert not offenders

@@ -824,6 +824,7 @@ if _single_turn:
                 "选两份对比（先选的是甲，最多两份）",
                 [_trial_names[_i] + f" · {t.n_rows} 条" for _i, t in enumerate(_trials)],
                 key="chat_trial_compare",
+                placeholder="还没选，选第一份",
             )
             if len(_picks) < 2:
                 st.caption("选满两份后，这里按输入逐题并排。")
