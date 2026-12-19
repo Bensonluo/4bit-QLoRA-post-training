@@ -13,6 +13,7 @@ LlamaBoard 式 Chat 收尾（对齐 LLaMA-Factory WebUI chatter 的 checkpoint
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,8 +32,83 @@ class ChatModelOption:
     @property
     def label(self) -> str:
         icon = "🔧" if self.kind == "adapter" else "📦"
-        base = f"（底座 {self.base_model}）" if self.base_model else ""
+        base = f"（底座 {base_label(self.base_model)}）" if self.base_model else ""
         return f"{icon} {self.path.name}{base}"
+
+
+def base_label(base_model: str | None) -> str:
+    """标签里用的底座短名（R270）。
+
+    HF 名（org/name）原样；本地路径只留最后两级——开头是用户目录、缓存目录这类
+    对分辨模型没有帮助的部分，窄侧栏里还会把真正有用的模型目录挤出去。
+    完整路径仍在页面的「路径」一行和 adapter_config.json 里。
+    """
+    if not base_model:
+        return ""
+    parts = [p for p in re.split(r"[/\\]", base_model) if p]
+    looks_like_path = (
+        base_model.startswith(("/", "~", "<"))
+        or len(parts) > 2
+        or bool(re.match(r"^[A-Za-z]:", base_model))  # Windows 盘符
+    )
+    if not looks_like_path:
+        return base_model
+    return "…/" + "/".join(parts[-2:])
+
+
+_DIR_KEEP = 12  # 目录名过长时，首尾各保留的字符数
+
+
+def shorten_dir(name: str, limit: int = 2 * _DIR_KEEP + 4) -> str:
+    """目录名中间省略：run 的结尾（-v2 / -final）常比中段更能区分，所以留头也留尾。"""
+    if len(name) <= limit:
+        return name
+    return f"{name[:_DIR_KEEP]}…{name[-_DIR_KEEP:]}"
+
+
+_MAX_DIR_DEPTH = 6  # 后缀最多带的目录层数
+
+
+def _dir_tail(path: Path, depth: int) -> str:
+    """从父目录起、往外数 depth 层目录名，外层在前；每层目录名超长则中间省略。"""
+    parts = [p.name for p in [path.parent, *path.parent.parents][:depth]]
+    return "/".join(shorten_dir(name) for name in reversed(parts))
+
+
+def _group_depth(members: list[ChatModelOption]) -> int | None:
+    """让这组重名产物互不重名的最少目录层数；超过 _MAX_DIR_DEPTH 层返回 None。"""
+    for depth in range(1, _MAX_DIR_DEPTH + 1):
+        tails = [_dir_tail(o.path, depth) for o in members]
+        if len(set(tails)) == len(tails):
+            return depth
+    return None
+
+
+def unique_labels(options: list[ChatModelOption]) -> list[str]:
+    """下拉框用的标签：重名产物带上所在目录，保证每一条都不一样。
+
+    多个 run 里常有同名产物（adapter / checkpoint-64）。下拉框按标签取值，
+    标签重复时选第二个实际会拿到第一个。不重名的保持原样。
+
+    一组重名产物统一带同样多的目录层：取让组内互不重名的最少层数（最多 6 层），
+    所以 outputs/<run>/v2/adapters/x 的后缀是 <run>/v2。超长目录名中间省略
+    （shorten_dir）；6 层仍分不开的，退回完整路径。
+    """
+    groups: dict[str, list[ChatModelOption]] = {}
+    for option in options:
+        groups.setdefault(option.label, []).append(option)
+    depth_of = {own: _group_depth(members) for own, members in groups.items() if len(members) > 1}
+    labels: list[str] = []
+    for option in options:
+        depth = depth_of.get(option.label)
+        if depth is None:
+            # 不重名的不带后缀；6 层仍分不开的用完整路径（一定唯一，不省略）
+            labels.append(
+                f"{option.label} ← {option.path}" if option.label in depth_of else option.label
+            )
+        else:
+            labels.append(f"{option.label} ← {_dir_tail(option.path, depth)}")
+    return labels
 
 
 def _read_adapter_base(cfg_path: Path) -> str | None:

@@ -110,17 +110,17 @@ except Exception as exc:
     st.stop()
 
 # 注册表为空时（R266）：空态说明和出路按钮画在清单上面——读完说明往下看就是清单，
-# 不用往回滚动。所以先占位，清单画完再把说明填进占位处。注册表不空时清单照旧在页首。
+# 不用往回滚动。所以先占位，清单画完再把说明填进占位处。
+# 注册表不空时（R268）：已登记的模型是主角，清单挪到页面最后（见文件末尾）。
 _empty_slot = st.container() if (versions_df.empty and not DISPLAY_ONLY) else None
 
-if not DISPLAY_ONLY:
+n_local_merged = 0
+if _empty_slot is not None:
     # 这里导入 ui.components.local_merged 会连带导入训练库（src/tracking 包的 eager import），
     # 本机首次要几秒——加载提示留到它之后再撤。
     from ui.components.local_merged import render_local_merged
 
     n_local_merged = render_local_merged() or 0
-else:
-    n_local_merged = 0
 _loading.empty()
 
 if versions_df.empty:
@@ -279,3 +279,10 @@ with st.expander("⚙️ 阶段迁移（旧版）"):
             fetch_model_versions.clear()
             st.success(f"已迁移 v{stage_version} → {stage}")
             st.rerun()
+
+# ── 本机已合并、还没登记的模型（R268：排在已登记内容之后）──────────
+if not DISPLAY_ONLY:
+    from ui.components.local_merged import render_local_merged
+
+    st.divider()
+    render_local_merged()

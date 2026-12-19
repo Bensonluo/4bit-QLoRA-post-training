@@ -112,6 +112,9 @@ def test_training_page_button_hands_off_model_path(tmp_path, monkeypatch):
     assert not at.exception, [e.message for e in at.exception]
     btn = next((b for b in at.button if b.label == "💬 去模型试用"), None)
     assert btn is not None, "adapter 就绪后下一步面板必须有一键去模型试用的按钮"
+    ready = next(i.value for i in at.success if "Adapter 就绪" in i.value)
+    assert str(tmp_path) not in ready, "R271：就绪提示里不显示整条绝对路径"
+    assert out.relative_to(tmp_path).as_posix() in ready, "显示的是项目内的相对路径"
     btn.click().run()
     assert not at.exception, [e.message for e in at.exception]
     assert any(t.value == "模型试用" for t in at.title), "必须切到 06 模型试用页"
@@ -1113,3 +1116,41 @@ def test_model_picker_says_it_can_be_typed_into():
     helps = re.findall(r"help=\((.*?)\),\n", source, flags=re.DOTALL)
     picker = next(h for h in helps if "outputs/ 扫描" in h)
     assert "打字搜索" in picker, picker
+
+
+def test_chat_page_can_load_the_second_of_two_same_named_models(tmp_path, monkeypatch):
+    """R269：两个 run 里都有叫 adapter 的产物。选第二个，加载的必须是第二个，
+    不能因为标签相同而静默加载第一个。"""
+    from src.inference import chat_engine
+
+    first = tmp_path / "outputs" / "sft" / "run-a" / "adapter"
+    second = tmp_path / "outputs" / "sft" / "run-b" / "adapter"
+    for d in (first, second):
+        d.mkdir(parents=True)
+        (d / "adapter_config.json").write_text(
+            json.dumps({"base_model_name_or_path": "Qwen/Qwen2.5-0.5B-Instruct"}),
+            encoding="utf-8",
+        )
+    loaded = []
+    monkeypatch.setattr(
+        chat_engine,
+        "load_chat_model",
+        lambda base, adapter: loaded.append(adapter) or (object(), object()),
+    )
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = at.switch_page("views/06_Chat.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    select = next(s for s in at.sidebar.selectbox if s.label == "模型")
+    option_list = list(select.options)
+    assert len(set(option_list)) == len(option_list), "下拉框里不能有重复的选项"
+    wanted = next(v for v in option_list if "run-b" in v)
+    select.select(wanted).run()
+    next(b for b in at.button if b.label == "⚡ 加载模型").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert loaded and loaded[0].startswith(str(second)), loaded

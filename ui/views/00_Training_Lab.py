@@ -21,6 +21,7 @@ from ui.components.preflight_handoff import (
     apply_handoff_length,
     resolve_preflight_handoff,
 )
+from ui.components.run_ids import TRAINING_MIN_PREFIX, distinct_run_id_prefixes
 from ui.components.shell import display_navigation
 from ui.config import CONFIGS_DIR, MLFLOW_TRACKING_URI, MODEL_OPTIONS, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit
@@ -87,6 +88,19 @@ def _diagnose_failure(log_text: str) -> list[tuple[str, str]]:
     return [(diag, fix) for sigs, diag, fix in _FAILURE_TRIAGE if any(s in lowered for s in sigs)]
 
 
+def _shown_path(path: Path) -> str:
+    """项目内的路径显示成相对路径（R271）：绝对路径在提示框里要折两三行，
+    真正有用的 outputs/… 部分反而不显眼。项目外的路径原样显示。"""
+    try:
+        return path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
+    except (ValueError, OSError):
+        return str(path)
+
+
+class _SubmitBlocked(Exception):
+    """表单校验/预检没过：本次不启动训练，页面其余部分照常渲染。"""
+
+
 def _render_next_steps(run_id: str, info: dict) -> None:
     """训练完成 ≠ 终点：定位产物，给出评测/注册/导出的下一步动作。"""
     from src.tracking.next_steps import summarize_run_artifacts
@@ -98,7 +112,10 @@ def _render_next_steps(run_id: str, info: dict) -> None:
         return
     with st.expander("🧭 下一步"):
         if arts.has_adapter and arts.output_dir is not None:
-            st.success(f"Adapter 就绪：`{arts.output_dir}`")
+            st.success(f"Adapter 就绪：`{_shown_path(arts.output_dir)}`")
+            if _shown_path(arts.output_dir) != str(arts.output_dir):
+                with st.popover("📂 完整路径"):
+                    st.code(str(arts.output_dir))
             st.markdown("想先直观感受效果？直接带着这个模型去对话：")
             if st.button("💬 去模型试用", key=f"chat_{run_id}", disabled=DISPLAY_ONLY):
                 st.session_state["chat_request"] = str(arts.output_dir)
@@ -778,51 +795,56 @@ with tab_configure:
                                         )
 
     if submitted:
-        error = _validate_run_name(run_name)
-        if not error and technique == "grpo" and not reward_funcs:
-            error = "GRPO 至少需要一个奖励函数。"
-        if not error and register_model and not registry_name.strip():
-            error = "Registry 模型名不能为空（或取消勾选自动注册）。"
-        if error:
-            st.error(error)
-            st.caption(_RESUBMIT_HINT)
-            st.stop()
-
-        # 数据集预检（SFT）：本地文件在启动前体检——坏路径/坏格式在这里拦下，
-        # 而不是让训练子进程下完模型后死在数据加载。HF 数据集名不做本地检查。
-        # DPO/GRPO 的数据契约不同（prompt/chosen/rejected 等），不做误导性校验。
-        if technique == "sft":
-            from src.data.preflight import check_dataset_for_sft
-
-            with st.spinner("正在体检数据集格式与样本…"):
-                ds_errors, ds_insp = check_dataset_for_sft(dataset)
-            if ds_errors:
-                for msg in ds_errors:
-                    st.error(msg)
-                st.caption(_RESUBMIT_HINT)
-                st.stop()
-            if ds_insp is not None:
-                st.toast(f"数据集体检通过：{ds_insp.fmt} 格式，{ds_insp.n_records} 条样本")
-
-        CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
-        config_path = CONFIGS_DIR / f"{run_name}.yaml"
-        with open(config_path, "w") as f:
-            yaml.dump(config_dict, f, default_flow_style=False)
-
-        from src.tracking.runner import TrainingRunner
-
-        runner = TrainingRunner(project_root=str(PROJECT_ROOT))
         try:
-            rid = runner.launch_training(
-                technique=technique,
-                config_dict=config_dict,
-                run_name=run_name,
-            )
-            st.success(f"训练已启动：`{rid}`")
-            st.info("切换到**训练动态**标签页查看进度。")
-        except Exception as e:
-            st.error(f"启动失败：{e}")
-            st.caption(_RESUBMIT_HINT)
+            error = _validate_run_name(run_name)
+            if not error and technique == "grpo" and not reward_funcs:
+                error = "GRPO 至少需要一个奖励函数。"
+            if not error and register_model and not registry_name.strip():
+                error = "Registry 模型名不能为空（或取消勾选自动注册）。"
+            if error:
+                st.error(error)
+                st.caption(_RESUBMIT_HINT)
+                raise _SubmitBlocked()
+
+            # 数据集预检（SFT）：本地文件在启动前体检——坏路径/坏格式在这里拦下，
+            # 而不是让训练子进程下完模型后死在数据加载。HF 数据集名不做本地检查。
+            # DPO/GRPO 的数据契约不同（prompt/chosen/rejected 等），不做误导性校验。
+            if technique == "sft":
+                from src.data.preflight import check_dataset_for_sft
+
+                with st.spinner("正在体检数据集格式与样本…"):
+                    ds_errors, ds_insp = check_dataset_for_sft(dataset)
+                if ds_errors:
+                    for msg in ds_errors:
+                        st.error(msg)
+                    st.caption(_RESUBMIT_HINT)
+                    raise _SubmitBlocked()
+                if ds_insp is not None:
+                    st.toast(f"数据集体检通过：{ds_insp.fmt} 格式，{ds_insp.n_records} 条样本")
+
+            CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
+            config_path = CONFIGS_DIR / f"{run_name}.yaml"
+            with open(config_path, "w") as f:
+                yaml.dump(config_dict, f, default_flow_style=False)
+
+            from src.tracking.runner import TrainingRunner
+
+            runner = TrainingRunner(project_root=str(PROJECT_ROOT))
+            try:
+                rid = runner.launch_training(
+                    technique=technique,
+                    config_dict=config_dict,
+                    run_name=run_name,
+                )
+                st.success(f"训练已启动：`{rid}`")
+                st.info("切换到**训练动态**标签页查看进度。")
+            except Exception as e:
+                st.error(f"启动失败：{e}")
+                st.caption(_RESUBMIT_HINT)
+        except _SubmitBlocked:
+            # 只拦下这一次启动。不能用 st.stop()——那会把后面「训练动态」标签页
+            # 的内容一并截掉,用户切过去看到的是一片空白(R273)。
+            pass
 
 
 # ── Activity Tab ────────────────────────────────────────────────
@@ -837,6 +859,8 @@ def _render_activity() -> None:
 
     runner = TrainingRunner(project_root=str(PROJECT_ROOT))
     all_runs = runner.list_all_runs()
+    # 小字里的运行 ID 用够区分的短前缀(与任务总览页同一约定,R274);完整的在弹层里
+    _short_ids = distinct_run_id_prefixes(set(all_runs), min_prefix=TRAINING_MIN_PREFIX)
 
     # Header with refresh
     h1, h2 = st.columns([4, 1])
@@ -858,6 +882,7 @@ def _render_activity() -> None:
     if not all_runs:
         st.info("暂无训练运行记录。可在「配置」标签页发起第一次训练。")
     else:
+        _unknown_explained = False  # 「未知」的完整说明只在第一张这样的卡片上说一次
         for run_id in reversed(all_runs[-10:]):
             info = runner.get_run_info(run_id)
             status = runner.get_status(run_id)
@@ -875,14 +900,28 @@ def _render_activity() -> None:
                             _details.append(heading.caption)
                         if heading and heading.started:
                             _details.append(f"开始 {heading.started.strftime('%m-%d %H:%M')}")
-                        _details.append(f"PID：{info.get('pid', '?')}")
-                        _details.append(f"运行 ID：{run_id}")
+                        if status == "running":  # 进程还在时 PID 才有用;结束后只是个失效的号
+                            _details.append(f"PID：{info.get('pid', '?')}")
+                        _details.append(f"运行 ID：{_short_ids.get(run_id, run_id)}")
                         st.caption(" | ".join(_details))
+                        with st.popover("完整运行 ID"):
+                            st.code(run_id)
                 with c2:
                     status_color = {"running": "🟢", "finished": "✅", "failed": "🔴"}.get(
                         status, "⚪"
                     )
                     st.metric("状态", f"{status_color} {_run_status_zh.get(status, status)}")
+                    if status == "unknown":
+                        # 进程已不在、也没有结束记录（R272）：多半是中途被打断。
+                        # 不替用户断定原因,只说明看到了什么、还剩什么。
+                        if _unknown_explained:
+                            st.caption("同样没有结束记录，多半也是被中断。日志可查。")
+                        else:
+                            st.caption(
+                                "进程已不在，也没有留下结束记录——训练多半是被中断的"
+                                "（关闭应用、重启电脑或手动结束）。日志仍可查看。"
+                            )
+                        _unknown_explained = True
                 with c3:
                     # 停止只面向运行中的 run(r106-reviewer should-fix-1):
                     # stop_training 对已结束进程是静默 no-op,无条件渲染面板

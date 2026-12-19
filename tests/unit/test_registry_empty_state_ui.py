@@ -242,3 +242,59 @@ def test_registry_page_says_it_is_loading_before_the_slow_imports():
     import_pos = source.find("    import mlflow\n")
     assert loading_pos != -1, "加载提示必须在场"
     assert import_pos != -1 and loading_pos < import_pos, "加载提示要画在导入 mlflow 之前"
+
+
+def _nav_to_registry_nonempty(monkeypatch):
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    monkeypatch.setattr(
+        ui.queries,
+        "fetch_model_versions",
+        lambda *a, **k: pd.DataFrame(
+            [
+                {
+                    "name": "Qwen3-1.7B-QLoRA",
+                    "version": 3,
+                    "aliases": "champion",
+                    "current_stage": "None",
+                    "status": "READY",
+                    "created": 1760000000000,
+                    "run_id": "abcdef1234567890",
+                }
+            ]
+        ),
+    )
+    return at.switch_page("views/04_Registry.py").run()
+
+
+def test_with_registered_models_the_local_list_goes_below_them(monkeypatch, tmp_path):
+    """注册表有模型时，已登记的模型是主角，排在前面；本机清单排到页面最后。"""
+    import ui.components.local_merged as local_merged
+
+    merged_dir = tmp_path / "outputs" / "merged" / "run-a"
+    merged_dir.mkdir(parents=True)
+    fake = SimpleNamespace(path=merged_dir)
+    monkeypatch.setattr(local_merged, "discover_merged_models", lambda *a, **k: [fake])
+    at = _nav_to_registry_nonempty(monkeypatch)
+    assert not at.exception, [e.message for e in at.exception]
+    main = at.main.children
+    expander_pos = next(
+        k
+        for k, v in main.items()
+        if type(v).__name__ == "Expander" and "本地已合并的模型" in v.label
+    )
+    last_registered_pos = max(
+        k
+        for k, v in main.items()
+        if type(v).__name__ in {"Metric", "Selectbox", "DataFrame", "Table"}
+    )
+    assert last_registered_pos < expander_pos, "本机清单要排在已登记模型的内容之后"
+
+
+def test_empty_state_count_matches_what_the_list_shows(monkeypatch, tmp_path):
+    """R279：文案里的个数要等于清单里的条数（真实浏览器里说过「已有 5 个」，实际 1 个）。"""
+    at = _nav_to_registry_with_local_merged(monkeypatch, tmp_path)
+    assert not at.exception, [e.message for e in at.exception]
+    info = next(i.value for i in at.info if "注册表里还没有模型" in i.value)
+    assert "本机已有 1 个合并好的模型" in info, info

@@ -16,6 +16,7 @@ from src.workbench.intake_models import IntakeSession
 from src.workbench.intake_service import IntakeService
 from src.workbench.task_ids import short_task_id
 from ui import config, runtime
+from ui.components.run_ids import distinct_run_id_prefixes
 from ui.components.task_state import task_state
 
 SHOWCASE_ROOT = Path(__file__).resolve().parents[2]
@@ -61,25 +62,13 @@ def _short_run_ids(runs: pd.DataFrame) -> dict[str, str]:
     identities = {
         value.strip() for value in runs["run_id"] if isinstance(value, str) and value.strip()
     }
+    prefixes = distinct_run_id_prefixes(identities)
     visible = {
         value.strip()
         for value in runs["run_id"].head(3)
         if isinstance(value, str) and value.strip()
     }
-    return {
-        identity: next(
-            (
-                identity[:size]
-                for size in range(8, len(identity) + 1)
-                if all(
-                    other == identity or not other.startswith(identity[:size])
-                    for other in identities
-                )
-            ),
-            identity,
-        )
-        for identity in visible
-    }
+    return {identity: prefixes[identity] for identity in visible}
 
 
 def _start_time(value: object) -> str:

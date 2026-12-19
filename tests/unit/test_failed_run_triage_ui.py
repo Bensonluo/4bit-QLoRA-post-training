@@ -173,3 +173,133 @@ def test_run_row_is_titled_by_model_and_data_not_by_its_id(tmp_path, monkeypatch
     assert "**run-x**" not in titles
     caption = next(c.value for c in page.caption if "运行 ID：run-x" in c.value)
     assert "技术：SFT" in caption and "开始" in caption
+
+
+def test_run_without_exit_record_explains_what_unknown_means(tmp_path, monkeypatch):
+    """R271 走查：本机 7 条运行里 5 条显示「未知」——进程没了、也没留结束记录。
+    「未知」要说明是什么情况，不能只丢两个字。"""
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    log = tmp_path / "outputs" / "logs" / "run-x.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("step 1\n", encoding="utf-8")
+    (tmp_path / "outputs" / ".run_meta.json").write_text(
+        json.dumps(
+            {
+                "run-x": {
+                    "technique": "sft",
+                    "config_path": str(tmp_path / "outputs" / "configs" / "run-x.yaml"),
+                    "log_path": str(log),
+                    "pid": 999999,  # 不存在的 PID:进程已不在
+                    "start_time": 0.0,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = AppTest.from_file(str(Path(__file__).resolve().parents[2] / "ui" / "app.py"))
+    at.run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = at.switch_page("views/00_Training_Lab.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(m.value.endswith("未知") for m in at.metric if m.label == "状态")
+    hint = next(c.value for c in at.caption if "没有留下结束记录" in c.value)
+    assert "中断" in hint and "日志" in hint, hint
+
+
+def test_long_run_id_is_shortened_in_the_caption_and_still_copyable(tmp_path, monkeypatch):
+    """R274：「运行 ID：」后面是 33 个字符的哈希，窄一点的卡片里在连字符处折行
+    （`wb-` 换行 `0dfbf…`）。小字里显示够区分的短前缀（与任务总览页同一约定），
+    完整 ID 放进可复制的代码块。"""
+    _stage_run(tmp_path, 0, "epoch 1 done")
+    meta_path = tmp_path / "outputs" / ".run_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    long_id = "wb-0dfbfbee65f040e3bf4e2d023646783e"
+    meta[long_id] = meta.pop("run-x")
+    for key in ("config_path", "log_path"):
+        meta[long_id][key] = meta[long_id][key].replace("run-x", long_id)
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    page = _boot_lab(monkeypatch, tmp_path)
+    assert not page.exception, [e.message for e in page.exception]
+    caption = next(c.value for c in page.caption if "运行 ID：" in c.value)
+    assert long_id not in caption, "小字里不放整条哈希"
+    assert "运行 ID：wb-0dfbfbee" in caption, caption
+    assert any(long_id in code.value for code in page.code), "完整 ID 要能复制"
+
+
+def _run_with_pid(tmp_path, monkeypatch, pid: int | None):
+    """一条没有结束记录的 run：pid 为活进程时状态是「运行中」，否则「未知」。"""
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    log = tmp_path / "outputs" / "logs" / "run-x.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("step 1\n", encoding="utf-8")
+    meta = {
+        "run-x": {
+            "technique": "sft",
+            "config_path": str(tmp_path / "outputs" / "configs" / "run-x.yaml"),
+            "log_path": str(log),
+            "start_time": 0.0,
+        }
+    }
+    if pid is not None:
+        meta["run-x"]["pid"] = pid
+    (tmp_path / "outputs" / ".run_meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = AppTest.from_file(str(ROOT / "ui" / "app.py")).run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = at.switch_page("views/00_Training_Lab.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    return next(c.value for c in at.caption if "运行 ID：" in c.value)
+
+
+def test_a_finished_run_does_not_show_its_dead_pid(tmp_path, monkeypatch):
+    """R281：真实浏览器里每张已结束的卡片都带「PID：23761」。进程已经退出，
+    这个号对用户没有任何用处，只占一行。"""
+    caption = _run_with_pid(tmp_path, monkeypatch, pid=None)
+    assert "PID" not in caption, caption
+
+
+def test_a_running_run_still_shows_its_pid(tmp_path, monkeypatch):
+    import os
+
+    caption = _run_with_pid(tmp_path, monkeypatch, pid=os.getpid())  # 一个活着的进程
+    assert f"PID：{os.getpid()}" in caption, caption
+
+
+def test_the_long_unknown_hint_is_repeated_only_in_short_form(tmp_path, monkeypatch):
+    """R282：本机 7 条运行里 5 条是「未知」，每张卡都带同一段三行说明，列表被拉长。
+    最新的一条说完整，后面的只留一句短的——单独看到后面任何一张，仍然知道发生了什么。"""
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    runs = {}
+    for i in range(3):
+        log = tmp_path / "outputs" / "logs" / f"run-{i}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("step 1\n", encoding="utf-8")
+        runs[f"run-{i}"] = {
+            "technique": "sft",
+            "config_path": str(tmp_path / "outputs" / "configs" / f"run-{i}.yaml"),
+            "log_path": str(log),
+            "pid": 999999,  # 不存在的 PID
+            "start_time": float(i),
+        }
+    (tmp_path / "outputs" / ".run_meta.json").write_text(json.dumps(runs), encoding="utf-8")
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = AppTest.from_file(str(ROOT / "ui" / "app.py")).run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = at.switch_page("views/00_Training_Lab.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    hints = [c.value for c in at.caption if "结束记录" in c.value]
+    assert len(hints) == 3, hints
+    assert "重启电脑" in hints[0] and "日志仍可查看" in hints[0], hints[0]
+    assert all("重启电脑" not in h for h in hints[1:]), hints
+    assert all("中断" in h and "日志" in h for h in hints[1:]), hints
+    assert max(len(h) for h in hints[1:]) <= 30, hints

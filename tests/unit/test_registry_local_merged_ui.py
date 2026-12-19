@@ -123,7 +123,7 @@ def test_a_model_registered_before_says_which_version(tmp_path: Path) -> None:
     )
     page = _run(tmp_path, with_note=False, with_merged=False)
     assert not page.exception, [e.message for e in page.exception]
-    note = next(c.value for c in page.caption if "登记过" in c.value)
+    note = next(c.value for c in page.caption if "登记过：" in c.value)
     assert "MyModel" in note and "v7" in note and "2026-12-19 18:00" in note
 
 
@@ -207,3 +207,109 @@ def test_empty_registry_message_without_local_models_keeps_the_training_route():
 
     message = empty_registry_message(0)
     assert "本地已合并的模型" not in message and "训练实验室" in message
+
+
+def _titles(page) -> list[str]:
+    return [m.value for m in page.markdown if " —— `" in m.value]
+
+
+def test_title_line_says_whether_a_model_has_a_registration_record(tmp_path: Path) -> None:
+    """R277：清单里登记过的和没登记的混在一起，名字后面直接标出来，不用逐条读说明。"""
+    registered = _merged_with_note(tmp_path)
+    (registered / "registry_note.json").write_text(
+        json.dumps({"name": "MyModel", "version": 7, "registered_at": "2026-12-19 18:00"}),
+        encoding="utf-8",
+    )
+    fresh = tmp_path / "outputs" / "merged" / "run-y"
+    fresh.mkdir(parents=True)
+    (fresh / "config.json").write_text("{}", encoding="utf-8")
+    (fresh / "model.safetensors").write_bytes(b"x")
+    page = _run(tmp_path, with_note=False, with_merged=False)
+    assert not page.exception, [e.message for e in page.exception]
+    titles = {m.value.split("**")[1]: m.value for m in page.markdown if " —— `" in m.value}
+    assert "已登记" in titles["run-x"] and "outputs/merged/run-x" in titles["run-x"]
+    assert "没有登记记录" in titles["run-y"]
+    summary = next(c.value for c in page.caption if "列出" in c.value)
+    assert "2 个" in summary and "1 个" in summary and "没有登记记录" in summary
+
+
+def test_summary_says_so_when_every_listed_model_is_registered(tmp_path: Path) -> None:
+    registered = _merged_with_note(tmp_path)
+    (registered / "registry_note.json").write_text(
+        json.dumps({"name": "MyModel", "version": 7, "registered_at": "2026-12-19 18:00"}),
+        encoding="utf-8",
+    )
+    page = _run(tmp_path, with_note=False, with_merged=False)
+    assert not page.exception, [e.message for e in page.exception]
+    summary = next(c.value for c in page.caption if "列出" in c.value)
+    assert "都已登记过" in summary and "没有登记记录" not in summary
+
+
+def test_source_paths_inside_the_project_are_shown_relative(tmp_path: Path) -> None:
+    """R278：合并来源里的绝对路径整段显示会把一行的后半截挤出去；项目内的改成相对路径。"""
+    merged = _merged_with_note(tmp_path)
+    (merged / "merge_source.json").write_text(
+        json.dumps(
+            {
+                "adapter_dir": str(tmp_path / "outputs" / "sft" / "run-x"),
+                "base_model": str(tmp_path / "hub" / "org" / "m-1"),
+            }
+        ),
+        encoding="utf-8",
+    )
+    page = _run(tmp_path, with_note=False, with_merged=False)
+    assert not page.exception, [e.message for e in page.exception]
+    note = next(c.value for c in page.caption if "合并来源" in c.value)
+    assert "`outputs/sft/run-x`" in note and str(tmp_path) not in note
+    assert "…/org/m-1" in note
+
+
+def test_source_paths_outside_the_project_are_shown_in_full(tmp_path: Path) -> None:
+    merged = _merged_with_note(tmp_path)
+    (merged / "merge_source.json").write_text(
+        json.dumps({"adapter_dir": "/elsewhere/run-x", "base_model": "Qwen/Qwen3-1.7B"}),
+        encoding="utf-8",
+    )
+    page = _run(tmp_path, with_note=False, with_merged=False)
+    assert not page.exception, [e.message for e in page.exception]
+    note = next(c.value for c in page.caption if "合并来源" in c.value)
+    assert "`/elsewhere/run-x`" in note and "`Qwen/Qwen3-1.7B`" in note
+
+
+COUNT_SCRIPT = SCRIPT.replace(
+    "render_local_merged()", "st.markdown('COUNT=' + str(render_local_merged()))"
+)
+
+
+def _listed_count(tmp_path: Path) -> int:
+    """组件回报的「本机合并产物总数」。"""
+    from streamlit.testing.v1 import AppTest
+
+    import ui.components.local_merged as mod
+
+    old, mod.PROJECT_ROOT = mod.PROJECT_ROOT, tmp_path
+    try:
+        page = AppTest.from_string(COUNT_SCRIPT, default_timeout=30)
+        page.run()
+    finally:
+        mod.PROJECT_ROOT = old
+    return int(next(m.value for m in page.markdown if m.value.startswith("COUNT="))[6:])
+
+
+def test_reported_count_is_the_real_number_of_merged_models(tmp_path: Path) -> None:
+    """R279：真实浏览器里看到「本机已有 5 个合并好的模型」，清单里只有 1 个。
+    回报的数必须是真实个数，不能是「一屏的条数」。"""
+    _merged_with_note(tmp_path)
+    assert _listed_count(tmp_path) == 1
+    _six_merged(tmp_path)  # 同一目录再建 6 个,加上面的 run-x 一共 7 个
+    assert _listed_count(tmp_path) == 7
+
+
+def test_count_covers_models_beyond_the_list_limit(tmp_path: Path) -> None:
+    """R280：清单最多列 30 个，回报的个数要包括没列出的（31 个就是 31）。"""
+    for i in range(31):
+        merged = tmp_path / "outputs" / "merged" / f"m-{i:02d}"
+        merged.mkdir(parents=True)
+        (merged / "config.json").write_text("{}", encoding="utf-8")
+        (merged / "model.safetensors").write_bytes(b"x")
+    assert _listed_count(tmp_path) == 31

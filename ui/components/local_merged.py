@@ -12,7 +12,11 @@ from zlib import crc32
 
 import streamlit as st
 
-from src.inference.discovery import discover_merged_models, load_merge_source
+from src.inference.discovery import (
+    base_label,
+    discover_merged_models,
+    load_merge_source,
+)
 from src.tracking.registry import load_registry_note
 from ui.config import PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button
@@ -62,6 +66,16 @@ def _shown_path(path: Path, root: Path) -> str:
         return str(path)
 
 
+def _source_caption(source: dict, root: Path) -> str:
+    """合并来源一行：项目内的路径写成相对路径，底座的本地路径只留最后两级。"""
+    adapter = source.get("adapter_dir")
+    base = source.get("base_model")
+    if not isinstance(adapter, str) or not isinstance(base, str) or not adapter or not base:
+        return f"合并来源：adapter `{adapter or '未知'}`、底座 `{base or '未知'}`。"
+    shown_adapter = _shown_path(Path(adapter).expanduser(), root)
+    return f"合并来源：adapter `{shown_adapter}`、底座 `{base_label(base)}`。"
+
+
 def _show_notice(path: Path) -> None:
     """只保留最近一次登记结果，且只显示在对应的那一行下面。"""
     notice = st.session_state.get(_NOTICE)
@@ -89,28 +103,38 @@ def empty_registry_message(n_local_merged: int, list_open: bool = False) -> str:
 def render_local_merged(project_root: Path | None = None) -> int:
     """本地合并产物清单（目录修改时间新→旧）；先显示 MAX_SHOWN 条，可展开到 MAX_MORE 条。
 
-    返回本机合并产物的总数（含没列出的）;没有合并产物、什么都不画时返回 0。
+    返回找到的合并产物个数（含没列出的，清单有上限时最多报到 MAX_MORE + 1）;"
+    没有合并产物、什么都不画时返回 0。
     """
     root = project_root or PROJECT_ROOT
     expanded = bool(st.session_state.get(_SHOW_MORE_KEY))
     shown = MAX_MORE if expanded else MAX_SHOWN
-    merged = discover_merged_models(root, limit=shown + 1)  # 多取 1 个,用来知道还有没有
+    # 一次取到上限之外（最多 MAX_MORE + 1 个）：既知道还有没有，也让回报的个数算上没列出的
+    merged = discover_merged_models(root, limit=MAX_MORE + 1)
     if not merged:
         return 0
     hidden = max(0, len(merged) - shown)
     # on_change="rerun" 让折叠状态进 session_state（只有 key 不够）,空态按钮才能替用户展开
     with st.expander("📦 本地已合并的模型（新的在前）", key=_EXPANDER_KEY, on_change="rerun"):
-        st.caption("这些是本机已经合并好的模型。可以用命令登记，也可以在这一页直接登记。")
-        for option in merged[:shown]:
+        listed = merged[:shown]
+        # 「没有登记记录」只说明这个目录没写过登记便签，不代表注册表里一定没有它
+        without = sum(1 for option in listed if not load_registry_note(option.path))
+        if without:
+            st.caption(
+                f"列出的 {len(listed)} 个里有 {without} 个没有登记记录，"
+                "可以用命令登记，也可以在这一页直接登记。"
+            )
+        else:
+            st.caption(f"列出的 {len(listed)} 个都已登记过。再登记会新增一个版本。")
+        for option in listed:
             name = option.path.name
             rel = _shown_path(option.path, root)
-            st.markdown(f"**{name}** —— `{rel}`")
+            registered = load_registry_note(option.path)
+            state = "已登记" if registered else "没有登记记录"
+            st.markdown(f"**{name}** · {state} —— `{rel}`")
             source = load_merge_source(option.path)
             if source:
-                st.caption(
-                    f"合并来源：adapter `{source.get('adapter_dir', '未知')}`、"
-                    f"底座 `{source.get('base_model', '未知')}`。"
-                )
+                st.caption(_source_caption(source, root))
             else:
                 st.caption("没有来源记录（较早合并的目录不写来源）。")
             _key = crc32(str(option.path).encode())
@@ -122,7 +146,6 @@ def render_local_merged(project_root: Path | None = None) -> int:
                 st.caption("名字相同会新增一个版本，不会覆盖已有的版本。")
                 if action_button("确认登记", key=f"local_reg_btn_{_key}", disabled=DISPLAY_ONLY):
                     _register(option.path, reg_name.strip())
-            registered = load_registry_note(option.path)
             if registered:
                 st.caption(
                     f"登记过：{registered['name']} v{registered['version']}"
@@ -140,7 +163,7 @@ def render_local_merged(project_root: Path | None = None) -> int:
                 if action_button("收起" if expanded else "显示更多", key=_SHOW_MORE_KEY + "btn"):
                     st.session_state[_SHOW_MORE_KEY] = not expanded
                     st.rerun()
-    return shown + hidden
+    return len(merged)  # 多取的那 1 个也算在内；不足一屏时不能报成一屏的条数
 
 
 def open_local_merged() -> None:

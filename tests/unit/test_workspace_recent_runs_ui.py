@@ -97,3 +97,14 @@ def test_home_source_matches_experiment_detail_for_missing_and_nonempty_tags(
     assert not page.exception
     table = next(item.value for item in page.dataframe if "运行 ID" in item.value.columns)
     assert table.loc[0, "来源"] == expected
+
+
+def test_workspace_keeps_its_eight_character_floor_after_sharing_the_helper():
+    """R275：任务总览改用共享的短前缀函数，原有下限（8）不能跟着训练页的 12 变。"""
+    from ui.components.run_ids import TRAINING_MIN_PREFIX, distinct_run_id_prefixes
+
+    ids = {"12345678aa0000000000000000000001", "12345678b00000000000000000000002"}
+    assert distinct_run_id_prefixes(ids)["12345678aa0000000000000000000001"] == "12345678a"
+    assert distinct_run_id_prefixes(ids, TRAINING_MIN_PREFIX)[
+        "12345678aa0000000000000000000001"
+    ] == ("12345678aa00")

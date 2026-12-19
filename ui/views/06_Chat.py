@@ -31,6 +31,7 @@ from src.inference.discovery import (
     ChatModelOption,
     discover_chat_models,
     has_more_chat_models,
+    unique_labels,
 )
 from src.inference.prompt_suggestions import Suggestion
 from ui.components.shell import display_navigation
@@ -96,7 +97,7 @@ def _cached_load(base: str, adapter: str | None) -> tuple[Any, Any]:
 _LIST_LIMIT = 100
 
 options = discover_chat_models(PROJECT_ROOT, limit=_LIST_LIMIT)
-labels = [o.label for o in options] + [CUSTOM]
+labels = unique_labels(options) + [CUSTOM]  # 同名产物带目录名,每条都能选中间(R269)
 
 # 训练页「下一步」按钮带来的路径:按路径预选;对不上(产物已删/不在清单里)静默回落默认
 _request = st.session_state.pop("chat_request", None)

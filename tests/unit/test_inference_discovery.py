@@ -18,7 +18,13 @@ from pathlib import Path
 import pytest
 
 from src.inference.chat_engine import generate_reply, stream_reply
-from src.inference.discovery import ChatModelOption, discover_chat_models, looks_merged
+from src.inference.discovery import (
+    ChatModelOption,
+    base_label,
+    discover_chat_models,
+    looks_merged,
+    unique_labels,
+)
 
 
 def _make_adapter(out_dir: Path, base: str | None = "Qwen/Qwen2.5-0.5B-Instruct") -> Path:
@@ -1197,3 +1203,87 @@ class TestOneDefaultLimit:
 
         assert inspect.signature(discover_chat_models).parameters["limit"].default == 100
         assert inspect.signature(has_more_chat_models).parameters["limit"].default == 100
+
+
+class TestUniqueLabels:
+    """R269：同名产物（多个 run 里都叫 adapter / checkpoint-64）在下拉框里必须分得清、选得中。"""
+
+    def test_unduplicated_labels_are_untouched(self, tmp_path) -> None:
+        _make_adapter(tmp_path / "outputs" / "run-a")
+        options = discover_chat_models(tmp_path)
+        assert unique_labels(options) == [o.label for o in options]
+
+    def test_same_named_adapters_get_their_run_name(self, tmp_path) -> None:
+        _make_adapter(tmp_path / "outputs" / "run-a" / "adapter")
+        _make_adapter(tmp_path / "outputs" / "run-b" / "adapter")
+        options = discover_chat_models(tmp_path)
+        assert [o.label for o in options][0] == [o.label for o in options][1], "前提：原名相同"
+        labels = unique_labels(options)
+        assert len(set(labels)) == 2, "下拉框里每一条都要能区分"
+        assert all(label.startswith("🔧 adapter") for label in labels), "原名留在最前"
+        # 顺序不变：第 i 个标签对应第 i 个产物，标签里带上它所在的 run 名
+        for label, option in zip(labels, options, strict=True):
+            assert option.path.parent.name in label
+
+    def test_same_name_in_same_named_parents_fall_back_to_full_path(self, tmp_path) -> None:
+        _make_adapter(tmp_path / "outputs" / "x" / "adapter")
+        _make_adapter(tmp_path / "outputs" / "y" / "x" / "adapter")
+        labels = unique_labels(discover_chat_models(tmp_path))
+        assert len(set(labels)) == 2
+
+
+class TestBaseLabel:
+    """R270：标签里的底座用短名——HF 名原样；本地路径只留最后两级（模型所在的组织/目录 + 模型目录）。"""
+
+    def test_hf_name_is_untouched(self) -> None:
+        assert base_label("Qwen/Qwen3-1.7B") == "Qwen/Qwen3-1.7B"
+
+    def test_local_path_keeps_the_last_two_parts(self) -> None:
+        long = "/Users/someone/.cache/huggingface/hub/Qwen/Qwen3-1___7B"
+        assert base_label(long) == "…/Qwen/Qwen3-1___7B"
+        assert len(base_label(long)) < len(long) // 2
+
+    def test_placeholder_home_is_written_as_tilde(self) -> None:
+        assert base_label("<USER_HOME>/.cache/huggingface/hub/Qwen/Qwen3-1___7B") == (
+            "…/Qwen/Qwen3-1___7B"
+        )
+
+    def test_none_and_empty(self) -> None:
+        assert base_label(None) == ""
+        assert base_label("") == ""
+
+    def test_option_label_uses_the_short_base(self, tmp_path) -> None:
+        _make_adapter(tmp_path / "outputs" / "run-a", base=str(tmp_path / "hub" / "org" / "m-1"))
+        (option,) = discover_chat_models(tmp_path)
+        assert option.label == "🔧 run-a（底座 …/org/m-1）"
+
+
+class TestUniqueLabelLength:
+    """R276：重名产物带的目录名可能很长（product-sft-first-instrumentation-failure），
+    窄侧栏里把前面的模型名挤掉。目录名超过 28 个字符时中间省略。"""
+
+    def test_long_directory_name_is_shortened_in_the_middle(self, tmp_path) -> None:
+        long_run = "product-sft-first-instrumentation-failure-v2"
+        _make_adapter(tmp_path / "outputs" / long_run / "adapter")
+        _make_adapter(tmp_path / "outputs" / "other" / "adapter")
+        labels = unique_labels(discover_chat_models(tmp_path))
+        long_label = next(label for label in labels if "product-sft" in label)
+        suffix = long_label.split(" ← ")[1]
+        assert len(suffix) <= 27, suffix
+        assert suffix.startswith("product-sft-") and suffix.endswith("-failure-v2"), suffix
+        assert len(set(labels)) == 2, "缩短后仍然不能重名"
+
+    def test_short_directory_name_is_untouched(self, tmp_path) -> None:
+        _make_adapter(tmp_path / "outputs" / "run-a" / "adapter")
+        _make_adapter(tmp_path / "outputs" / "run-b" / "adapter")
+        labels = unique_labels(discover_chat_models(tmp_path))
+        assert sorted(label.split(" ← ")[1] for label in labels) == ["run-a", "run-b"]
+
+    def test_run_folder_two_levels_up_disambiguates_without_full_path(self, tmp_path) -> None:
+        for run in ("sft-run", "dpo-run"):
+            _make_adapter(tmp_path / "outputs" / run / "v2" / "adapters")
+        labels = unique_labels(discover_chat_models(tmp_path))
+        assert sorted(label.split(" ← ")[1] for label in labels) == [
+            "dpo-run/v2",
+            "sft-run/v2",
+        ]
