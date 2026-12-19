@@ -38,6 +38,15 @@ _RESUBMIT_HINT = "表单里的改动要点「开始训练」才生效；改好�
 _GRPO_REWARD_FIELDS = {"accuracy": "answer", "cosine": "reference"}
 
 
+def _note_small_dataset(n_records: int | None, limit: int | None = None) -> None:
+    """样本很少时在「体检通过」下面补一句说明（不拦，由训练者自己判断）。"""
+    from src.data.preflight import small_sample_note
+
+    note = small_sample_note(n_records, limit=limit)
+    if note:
+        st.caption(note)
+
+
 def _validate_run_name(name: str) -> str | None:
     """Return error message if run_name is unsafe for filesystem use."""
     if not name:
@@ -743,7 +752,13 @@ with tab_configure:
                 f"{technique.upper()} · {'4-bit QLoRA' if quant_bits == 4 else 'LoRA'} · {platform_choice}"
             )
             st.caption("数据与训练预算")
-            st.write(f"最多 {max_samples:,} 条 · {epochs} 轮 · 长度 {max_length} tokens")
+            from src.data.preflight import small_sample_note
+
+            dry_run = small_sample_note(None, limit=max_samples) is not None
+            st.write(
+                f"最多 {max_samples:,} 条 · {epochs} 轮 · 长度 {max_length} tokens"
+                + (" · 样本较少，只够试跑流程" if dry_run else "")
+            )
             st.caption("优化参数")
             st.write(
                 f"学习率 {lr_value:.0e} · LoRA r={lora_r} · 实际批大小 {batch_size * grad_accum}"
@@ -839,6 +854,7 @@ with tab_configure:
                                 f"体检通过：**{pv_insp.fmt}** 格式，{pv_insp.n_records} 条样本"
                                 f"（SFT 可直接训练）。"
                             )
+                        _note_small_dataset(pv_insp.n_records, limit=max_samples)
                         with st.spinner("正在读取样本预览…"):
                             pv_records, pv_err = load_preview_records(Path(pv_path), limit=3)
                         if pv_err:
@@ -907,6 +923,7 @@ with tab_configure:
             # 数据集预检（SFT）：本地文件在启动前体检——坏路径/坏格式在这里拦下，
             # 而不是让训练子进程下完模型后死在数据加载。HF 数据集名不做本地检查。
             # DPO/GRPO 的数据契约不同（prompt/chosen/rejected 等），不做误导性校验。
+            ds_insp: DatasetInspection | None = None  # 本地 SFT 文件才有；其余保持 None
             if technique in ("dpo", "grpo"):
                 from src.data.preflight import check_dataset_for_technique
 
@@ -936,6 +953,11 @@ with tab_configure:
                     raise _SubmitBlocked()
                 if ds_insp is not None:
                     st.toast(f"数据集体检通过：{ds_insp.fmt} 格式，{ds_insp.n_records} 条样本")
+
+            # 三种技术通用：这次实际用到多少条样本，很少的话说明一句（不拦）
+            _note_small_dataset(
+                ds_insp.n_records if ds_insp is not None else None, limit=max_samples
+            )
 
             CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
             config_path = CONFIGS_DIR / f"{run_name}.yaml"

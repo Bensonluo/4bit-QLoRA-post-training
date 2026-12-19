@@ -87,7 +87,7 @@ class TestInspectDatasetFile:
         f = tmp_path / "train.jsonl"
         f.write_text("\n\n" + json.dumps(ALPACA[0]) + "\n\n", encoding="utf-8")
         insp = inspect_dataset_file(f)
-        assert insp.ok
+        assert not insp.ok and "1 条" in insp.errors[0]  # 2 个空行被跳过，只剩 1 条
         assert insp.n_records == 1
 
     def test_jsonl_bad_line_is_error(self, tmp_path) -> None:
@@ -99,11 +99,11 @@ class TestInspectDatasetFile:
 
     def test_messages_format_detected_without_error(self, tmp_path) -> None:
         f = tmp_path / "train.json"
-        _write_json(f, MESSAGES)
+        _write_json(f, MESSAGES * 2)  # 2 条：单条样本会被「划不出验证集」拦下
         insp = inspect_dataset_file(f)
         assert insp.ok  # 通用体检只陈述事实；是否可用由消费方决定
         assert insp.fmt == "messages"
-        assert insp.n_records == 1
+        assert insp.n_records == 2
 
     def test_missing_file_is_error_with_fix_hint(self, tmp_path) -> None:
         insp = inspect_dataset_file(tmp_path / "nope.json")
@@ -164,7 +164,7 @@ class TestCheckDatasetForSft:
 
     def test_messages_file_blocked_with_domain_script_hint(self, tmp_path) -> None:
         f = tmp_path / "train.json"
-        _write_json(f, MESSAGES)
+        _write_json(f, MESSAGES * 2)  # 2 条：单条样本会被「划不出验证集」拦下
         errors, _ = check_dataset_for_sft(str(f))
         assert len(errors) == 1
         assert "messages" in errors[0]
@@ -172,7 +172,7 @@ class TestCheckDatasetForSft:
 
     def test_unknown_format_blocked_with_keys_shown(self, tmp_path) -> None:
         f = tmp_path / "train.json"
-        _write_json(f, [{"prompt": "p", "response": "r"}])
+        _write_json(f, [{"prompt": "p", "response": "r"}] * 2)
         errors, _ = check_dataset_for_sft(str(f))
         assert len(errors) == 1
         assert "未识别" in errors[0]
@@ -205,7 +205,7 @@ class TestLoadPreviewRecords:
 
     def test_messages_preview(self, tmp_path) -> None:
         f = tmp_path / "train.json"
-        _write_json(f, MESSAGES)
+        _write_json(f, MESSAGES * 2)  # 2 条：单条样本会被「划不出验证集」拦下
         records, err = load_preview_records(f)
         assert err is None
         assert records[0]["messages"][0]["role"] == "system"
@@ -307,7 +307,7 @@ class TestCheckDatasetForTechnique:
         from src.data.preflight import check_dataset_for_technique
 
         path = tmp_path / "g.json"
-        _write_json(path, [{"prompt": "Q", "reference": "R"}])
+        _write_json(path, [{"prompt": "Q", "reference": "R"}] * 2)
         assert check_dataset_for_technique(str(path), "grpo", extra_fields=("reference",)) == []
 
 
@@ -347,3 +347,66 @@ class TestLocalPathRuleR317:
             "yahma/alpaca-cleaned", "grpo", extra_fields=("answer",)
         )
         assert "prompt" in msg and "answer" not in msg
+
+
+class TestSingleRecordDataset:
+    """R323：只有 1 条记录时切不出训练集和验证集（datasets 在 n=1 时直接报错），提前说明。"""
+
+    def test_one_record_file_is_an_error(self, tmp_path) -> None:
+        path = tmp_path / "one.json"
+        _write_json(path, [ALPACA[0]])
+        insp = inspect_dataset_file(path)
+        assert not insp.ok and "1 条" in insp.errors[0] and "2 条" in insp.errors[0]
+
+    def test_two_record_file_is_still_accepted(self, tmp_path) -> None:
+        path = tmp_path / "two.json"
+        _write_json(path, ALPACA)
+        assert inspect_dataset_file(path).ok
+
+    def test_sft_check_surfaces_it_for_every_technique(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_sft, check_dataset_for_technique
+
+        path = tmp_path / "one.json"
+        _write_json(path, [{"prompt": "问", "chosen": "好", "rejected": "差"}])
+        assert check_dataset_for_sft(str(path))[0]
+        assert check_dataset_for_technique(str(path), "dpo")[0]
+        assert check_dataset_for_technique(str(path), "grpo")[0]
+
+
+class TestSmallSampleNote:
+    """R324：样本很少时不拦，但说明「只够试跑流程」（阈值对齐 train_quick_test 的 100 条）。"""
+
+    def test_under_threshold_gets_a_note(self) -> None:
+        from src.data.preflight import small_sample_note
+
+        note = small_sample_note(5)
+        assert note and "5 条" in note and "试跑" in note
+
+    def test_threshold_and_above_are_silent(self) -> None:
+        from src.data.preflight import small_sample_note
+
+        assert "100 条" in small_sample_note(100)  # 「快速」预设的量级，算试跑
+        assert small_sample_note(101) is None
+        assert small_sample_note(100000) is None
+
+    def test_zero_and_one_are_left_to_the_blocking_errors(self) -> None:
+        from src.data.preflight import small_sample_note
+
+        assert small_sample_note(0) is None
+        assert small_sample_note(1) is None
+
+    def test_the_sample_cap_decides_how_many_are_actually_used(self) -> None:
+        """最大样本数会截断数据：实际用到的条数 = min(文件条数, 上限)。"""
+        from src.data.preflight import small_sample_note
+
+        note = small_sample_note(5000, limit=20)
+        assert note and "20 条" in note
+        assert small_sample_note(50, limit=500) and "50 条" in small_sample_note(50, limit=500)
+        assert small_sample_note(5000, limit=None) is None
+
+    def test_online_dataset_is_judged_by_the_cap_alone(self) -> None:
+        """在线数据集本地不知道有多少条，只能按上限来说。"""
+        from src.data.preflight import small_sample_note
+
+        assert "8 条" in small_sample_note(None, limit=8)
+        assert small_sample_note(None, limit=None) is None

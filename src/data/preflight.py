@@ -126,6 +126,17 @@ def inspect_dataset_file(path: Path) -> DatasetInspection:
             errors=("数据集为空（0 条样本），训练无从进行。请检查导出或换一个文件。",),
             warnings=(),
         )
+    if len(records) == 1:
+        return DatasetInspection(
+            fmt="",
+            n_records=1,
+            errors=(
+                "数据集只有 1 条样本，划不出训练集和验证集（验证集至少占 5%），"
+                "训练会在加载完模型后才报错。至少放 2 条样本；想先试跑流程，"
+                "可以用几百条的小样本集，再把「最大样本数」调小。",
+            ),
+            warnings=(),
+        )
 
     fmt = _detect_format(records)
     warnings: list[str] = []
@@ -140,6 +151,28 @@ def inspect_dataset_file(path: Path) -> DatasetInspection:
                 f"第 {shown} 条记录缺 instruction/output{more}——训练时读取这些字段会直接报错，建议修复。"
             )
     return DatasetInspection(fmt=fmt, n_records=len(records), errors=(), warnings=tuple(warnings))
+
+
+# 低于这个条数只够试跑流程；取项目自己的快速验证脚本所用的 100 条。
+# 表单「快速」预设用的就是 100 条（1 轮、0.5B），这个量级及以下都算试跑。
+_SMALL_DATASET_SAMPLES = 100
+
+
+def small_sample_note(
+    n_records: int | None = None, threshold: int = _SMALL_DATASET_SAMPLES, limit: int | None = None
+) -> str | None:
+    """样本很少时的说明（不拦）：返回一句提示，样本够多或已由阻断信息覆盖时返回 None。
+
+    n_records 是文件里的条数（在线数据集本地不知道，传 None）；limit 是表单的
+    「最大样本数」。实际用到的条数取两者中较小的那个，说明按它来写。
+    """
+    used = limit if n_records is None else (min(n_records, limit) if limit else n_records)
+    if used is None or not 2 <= used <= threshold:
+        return None
+    return (
+        f"这次训练只用到 {used} 条样本：够用来试跑流程；要让模型学会风格或格式，"
+        f"通常需要几百条以上。"
+    )
 
 
 def load_preview_records(path: Path, limit: int = 3) -> tuple[list[dict], str | None]:
