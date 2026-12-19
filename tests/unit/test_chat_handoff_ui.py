@@ -392,3 +392,233 @@ def test_chat_keeps_the_chat_template_for_native_models(tmp_path, monkeypatch):
     assert calls[-1]["history"] == [
         {"role": "user", "content": "根据 signal 输出 route。\n\nsignal: amber"}
     ]
+
+
+def test_single_turn_model_can_try_several_inputs_at_once(tmp_path, monkeypatch):
+    """单轮模型的批量试用:每行一条输入,一次跑完出成表;每条独立、不带前文。"""
+    import src.inference.chat_engine as chat_engine
+
+    calls: list[dict] = []
+
+    def _fake_stream(model, tokenizer, history, **kwargs):
+        calls.append({"history": history, **kwargs})
+        return iter(["ok"])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [
+            {"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"},
+            {"instruction": "根据 signal 输出 route。", "input": "signal: green", "output": "R6"},
+        ],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    assert not at.exception, [e.message for e in at.exception]
+    next(t for t in at.text_area if "每行一条" in t.label).set_value(
+        "signal: amber\n\nsignal: cobalt"
+    ).run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(calls) == 2, "两条输入各跑一次"
+    # 共用说明会自动带在每行前面(R212);上一条的问答不进入这条的输入
+    assert calls[1]["prompt_text"] == (
+        "### Instruction:\n根据 signal 输出 route。\n\n### Input:\nsignal: cobalt\n\n### Response:\n"
+    ), "每条独立作答,不带上一条"
+    table = at.table[0].value
+    assert list(table["输入"]) == ["signal: amber", "signal: cobalt"]
+    assert list(table["模型输出"]) == ["ok", "ok"]
+
+
+def test_batch_trial_grades_against_expected_answers(tmp_path, monkeypatch):
+    """写了期望答案的行要判对错并给出合计;没写的只出输出。"""
+    import src.inference.chat_engine as chat_engine
+
+    answers = iter(["L8", "L9", "L8"])
+
+    def _fake_stream(model, tokenizer, history, **kwargs):
+        return iter([next(answers)])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(t for t in at.text_area if "每行一条" in t.label).set_value(
+        "signal: amber | L8\nsignal: green | L6\n信号灯变红"
+    ).run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    table = at.table[0].value
+    assert list(table["输入"]) == ["signal: amber", "signal: green", "信号灯变红"]
+    assert list(table["模型输出"]) == ["L8", "L9", "L8"]
+    assert list(table["期望答案"]) == ["L8", "L6", None]
+    assert list(table["对得上吗"]) == ["✅ 一致", "❌ 不一致", "（没写期望）"]
+    assert any("1 / 2" in c.value and "期望答案" in c.value for c in at.caption), "要给合计"
+
+
+def test_batch_trial_can_be_prefilled_with_training_rows_and_answers(tmp_path, monkeypatch):
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(b for b in at.button if "带答案" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    box = next(t for t in at.text_area if "每行一条" in t.label)
+    assert box.value == "signal: amber | L8", "共用说明单独放,每行只放小输入"
+    shared_box = next(t for t in at.text_input if "共用任务说明" in t.label)
+    assert shared_box.value == "根据 signal 输出 route。"
+
+
+def test_batch_trial_sends_the_training_format_for_rows_with_a_shared_instruction(
+    tmp_path, monkeypatch
+):
+    """R211 遗留:批量行里的「指令 + 空行 + 输入」要逐字还原,不能并成一行。"""
+    import src.inference.chat_engine as chat_engine
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        chat_engine,
+        "stream_reply",
+        lambda m, t, history, **kw: calls.append(kw) or iter(["L8"]),
+    )
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [
+            {"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"},
+            {"instruction": "根据 signal 输出 route。", "input": "signal: green", "output": "R6"},
+        ],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(b for b in at.button if "带答案" in b.label).click().run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls[0]["prompt_text"] == (
+        "### Instruction:\n根据 signal 输出 route。\n\n### Input:\nsignal: amber\n\n### Response:\n"
+    )
+
+
+def test_batch_trial_marks_rows_whose_output_contains_the_expected_answer(tmp_path, monkeypatch):
+    """完全一致才算对;输出里带着期望答案但多了别的,单独标出来,不混进对的合计。"""
+    import src.inference.chat_engine as chat_engine
+
+    answers = iter(["L8", "答案是 L8。", "L9"])
+
+    def _fake_stream(model, tokenizer, history, **kwargs):
+        return iter([next(answers)])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "问", "output": "L8"}, {"instruction": "问二", "output": "L9"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(t for t in at.text_area if "每行一条" in t.label).set_value(
+        "甲 | L8\n乙 | L8\n丙 | L6"
+    ).run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    table = at.table[0].value
+    assert list(table["对得上吗"]) == ["✅ 一致", "⚠️ 包含期望答案，但不完全一致", "❌ 不一致"]
+    assert any("完全一致：1 / 3" in c.value and "另有 1 条" in c.value for c in at.caption)
+
+
+def test_batch_results_are_saved_under_outputs_trials(tmp_path, monkeypatch):
+    """刷新就丢的结果自动存一份到 outputs/trials/,页面写明存到了哪里。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(tmp_path, [{"instruction": "问", "output": "L8"}])
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(t for t in at.text_area if "每行一条" in t.label).set_value("甲 | L8").run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    saved = list((tmp_path / "outputs" / "trials").glob("batch-trial-*.csv"))
+    assert len(saved) == 1, saved
+    assert "L8" in saved[0].read_text(encoding="utf-8-sig")
+    assert any("outputs/trials" in c.value and "已存" in c.value for c in at.caption), [
+        c.value for c in at.caption
+    ]
+
+
+def test_past_batch_trials_can_be_reopened_from_a_list(tmp_path, monkeypatch):
+    """存下来的批次在页面上列出来(新的在前),点一份就能重新看表。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(tmp_path, [{"instruction": "问", "output": "L8"}])
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+
+    def _run_batch(text: str) -> None:
+        box = next(t for t in at.text_area if "每行一条" in t.label)
+        box.set_value(text).run()
+        next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+
+    _run_batch("甲 | L8")
+    _run_batch("乙 | L9")
+    next(b for b in at.button if b.label == "🧹 清掉这批结果").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not at.table, "清掉后不再显示结果表"
+    history = [b.label for b in at.button if "条 ·" in b.label]
+    assert len(history) == 2, history
+    assert all("1 条" in h and "一致 0 / 1" in h for h in history), history
+    next(b for b in at.button if "1 条" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert list(at.table[0].value["输入"]) in (["甲"], ["乙"])
+
+
+def test_a_saved_batch_trial_can_be_deleted_after_confirming(tmp_path, monkeypatch):
+    """列表里每份可删:先说明再确认,删的是文件本身。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(tmp_path, [{"instruction": "问", "output": "L8"}])
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(t for t in at.text_area if "每行一条" in t.label).set_value("甲 | L8").run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    saved = list((tmp_path / "outputs" / "trials").glob("batch-trial-*.csv"))
+    assert len(saved) == 1
+
+    # AppTest 里 popover 触发器不是 button、内容恒可见(同 00 页删除的先例):
+    # 这里钉的是「确认按钮点了才删」。
+    assert saved[0].exists()
+    next(b for b in at.button if b.label == "确认删除这份结果").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not saved[0].exists()
+    # 删除后的重绘要下一次运行才体现在 AppTest 的元素树里
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("1 条 ·" in b.label for b in at.button), "列表同步消失"
+
+
+def test_two_saved_batch_trials_can_be_compared_side_by_side(tmp_path, monkeypatch):
+    """历史里选两份,按输入逐题并排;甲乙各是谁、生成条件、合计都写明。"""
+    import src.inference.chat_engine as chat_engine
+
+    answers = iter(["L8", "L9"])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **k: iter([next(answers)]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(tmp_path, [{"instruction": "问", "output": "L8"}])
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    for text in ("甲 | L8", "甲 | L6"):
+        next(t for t in at.text_area if "每行一条" in t.label).set_value(text).run()
+        next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    picker = next(m for m in at.multiselect if "对比" in m.label)
+    picker.set_value(list(picker.options)).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("选满两份" in c.value for c in at.caption)
+    # 第一张表是最近一批的结果(dict 按列),对比表在其后
+    compare_table = at.table[1].value
+    assert list(compare_table["输入"]) == ["甲"]
+    assert [list(compare_table["甲 输出"]), list(compare_table["乙 输出"])] == [["L8"], ["L9"]]
+    assert any("甲 1 / 1" in c.value and "乙 0 / 1" in c.value for c in at.caption)

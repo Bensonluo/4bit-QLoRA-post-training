@@ -102,8 +102,28 @@ def merge_adapter_to_dir(
     model.save_pretrained(out, safe_serialization=True)
     tokenizer.save_pretrained(out)
 
+    _write_merge_source_note(out, adapter_dir, base_model_name)
     console.print(f"[green]✓ Merged model saved to: {out}[/green]\n")
     return str(out)
+
+
+MERGE_SOURCE_NOTE = "merge_source.json"
+
+
+def _write_merge_source_note(out: Path, adapter_dir: str, base_model_name: str | None) -> None:
+    """在合并产物旁记下来源 adapter 与底座;写不进去不影响合并结果。"""
+    import json
+
+    try:
+        (out / MERGE_SOURCE_NOTE).write_text(
+            json.dumps(
+                {"adapter_dir": str(Path(adapter_dir).resolve()), "base_model": base_model_name},
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        console.print(f"[yellow]来源记录未写入: {exc}[/yellow]")
 
 
 def merge_lora_into_base(

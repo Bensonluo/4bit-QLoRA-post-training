@@ -130,6 +130,7 @@ def _matching_run(model_path: Path, project_root: Path) -> tuple[RunArtifacts | 
         return None, ""
     if not isinstance(meta, Mapping):
         return None, ""
+    source_adapter = _source_adapter(model_path)
     for run_id, info in meta.items():
         if not isinstance(info, Mapping) or not info.get("config_path"):
             continue
@@ -137,9 +138,23 @@ def _matching_run(model_path: Path, project_root: Path) -> tuple[RunArtifacts | 
         out_dir = arts.output_dir
         merged = (project_root / "outputs" / "merged" / str(run_id)).resolve()
         belongs = out_dir is not None and (model_path == out_dir or out_dir in model_path.parents)
-        if belongs or model_path == merged:
+        from_note = source_adapter is not None and (
+            source_adapter == out_dir or out_dir in source_adapter.parents
+        )
+        if belongs or model_path == merged or from_note:
             return arts, str(run_id)
     return None, ""
+
+
+def _source_adapter(model_path: Path) -> Path | None:
+    """合并产物旁的来源记录(merge_source.json)指向的 adapter 目录;没有或不成话时为 None。"""
+    try:
+        note = json.loads((model_path / "merge_source.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(note, Mapping) or not isinstance(note.get("adapter_dir"), str):
+        return None
+    return Path(note["adapter_dir"]).resolve()
 
 
 def _dataset_for(model_path: Path, project_root: Path) -> tuple[Path | None, str]:
@@ -210,3 +225,58 @@ def suggest_prompts(
         if suggestion.label and suggestion.label not in {s.label for s in suggestions}:
             suggestions.append(suggestion)
     return suggestions, source
+
+
+def _answer_of(record: object) -> str:
+    """一条训练记录的标准答案,压成一行;没有返回空串。"""
+    if not isinstance(record, Mapping) or not isinstance(record.get("output"), str):
+        return ""
+    return " ".join(record["output"].split())
+
+
+def _shared_instruction(records: list[object]) -> str:
+    """训练记录里每条都相同、且各自带小输入的那段任务说明;不是这种情况返回空串。"""
+    pairs = [
+        (r.get("instruction"), r.get("input"))
+        for r in records
+        if isinstance(r, Mapping) and isinstance(r.get("instruction"), str)
+    ]
+    if not pairs:
+        return ""
+    instructions = {str(i).strip() for i, _ in pairs if i and str(i).strip()}
+    if len(instructions) != 1 or len(pairs) != len(records):
+        return ""
+    shared = next(iter(instructions))
+    # 说明相同但没有小输入:说明本身就是题目,不算「共用说明」
+    if not any(isinstance(x, str) and x.strip() for _, x in pairs):
+        return ""
+    return shared
+
+
+def expected_rows(
+    model_path: Path, project_root: Path, limit: int = 5
+) -> tuple[list[str], str, str]:
+    """批量试用的预填内容:训练数据里带答案的前几条,每行「输入 | 期望答案」。
+
+    每条都是「同一段任务说明 + 不同的小输入」时,说明单独返回(第三项),每行只放小输入。
+    输入里带竖线(半角或全角)的记录会被竖线拆坏,跳过。
+    返回 (行列表, 数据集文件名, 共用任务说明)。
+    """
+    dataset, source = _dataset_for(model_path.resolve(), project_root)
+    if dataset is None:
+        return [], "", ""
+    records = _leading_records(dataset)
+    shared = _shared_instruction(records)
+    lines: list[str] = []
+    for record in records:
+        text = _prompt_of(record)
+        _answer = _answer_of(record)
+        if not text or not _answer or "|" in text or "｜" in text:
+            continue
+        ask = str(record["input"]) if shared and isinstance(record, Mapping) else text
+        line = f"{' '.join(str(ask).split())} | {_answer}"
+        if line not in lines:
+            lines.append(line)
+        if len(lines) >= max(limit, 0):
+            break
+    return (lines, source, shared) if lines else ([], "", "")

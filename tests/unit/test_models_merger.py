@@ -404,3 +404,21 @@ class TestMergeAdaptersWeighted:
         assert mock_tok_cls.from_pretrained.call_args_list[1].args[0] == "Qwen/Qwen2.5-0.5B"
         fallback_tok.save_pretrained.assert_called_once()
         assert result == str(Path(tmp_path / "out").resolve())
+
+
+@patch("transformers.AutoTokenizer")
+@patch("peft.AutoPeftModelForCausalLM")
+def test_merge_writes_a_source_note(
+    mock_auto_peft: MagicMock, mock_tok_cls: MagicMock, tmp_path: Any
+) -> None:
+    """合并产物带上来源记录:之后试用/登记能找回是哪次训练的哪个 adapter。"""
+    import json
+
+    merged = MagicMock()
+    mock_auto_peft.from_pretrained.return_value = _fake_peft(merged=merged)
+    adapter_dir, out_dir = str(tmp_path / "adapter"), str(tmp_path / "merged")
+
+    merge_adapter_to_dir(adapter_dir, out_dir)
+
+    note = json.loads((Path(out_dir) / "merge_source.json").read_text(encoding="utf-8"))
+    assert note["adapter_dir"] == str(Path(adapter_dir).resolve())

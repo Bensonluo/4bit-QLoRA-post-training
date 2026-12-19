@@ -8,6 +8,7 @@ from pathlib import Path
 
 from src.inference.prompt_suggestions import (
     Suggestion,
+    expected_rows,
     suggest_prompts,
     training_protocol_for,
 )
@@ -249,3 +250,82 @@ def test_training_protocol_of_the_run(tmp_path: Path):
     assert training_protocol_for(tmp_path / "outputs" / "not-a-run", tmp_path) is None, (
         "不是本机训练产物 → None(页面照常用对话模板)"
     )
+
+
+def test_merged_dir_with_a_source_note_finds_its_training_run(tmp_path: Path):
+    """合并目录不叫 run_id 时(如脚本合并到 outputs/merged/r59-merge-demo),
+    靠合并时留下的来源记录找回源训练,进而拿到训练数据和输入格式。"""
+    ds = tmp_path / "data" / "train.jsonl"
+    ds.parent.mkdir()
+    ds.write_text(
+        json.dumps({"instruction": "问题一", "input": "甲", "output": "a"}) + "\n", encoding="utf-8"
+    )
+    out = _run(tmp_path, "run-a", ds)
+    merged = tmp_path / "outputs" / "merged" / "release-1"
+    merged.mkdir(parents=True)
+    (merged / "merge_source.json").write_text(
+        json.dumps({"adapter_dir": str(out), "base_model": "Qwen/Qwen2.5-0.5B-Instruct"}),
+        encoding="utf-8",
+    )
+    assert _labels(suggest_prompts(merged, tmp_path)) == ["问题一 甲"], "按来源记录找回源训练"
+    assert training_protocol_for(merged, tmp_path) == "alpaca_full_prompt_v1"
+
+
+def test_source_note_pointing_at_a_deleted_adapter_is_ignored(tmp_path: Path):
+    merged = tmp_path / "outputs" / "merged" / "release-1"
+    merged.mkdir(parents=True)
+    (merged / "merge_source.json").write_text('{"adapter_dir": 5}', encoding="utf-8")
+    assert suggest_prompts(merged, tmp_path) == ([], ""), "坏记录不当成匹配"
+
+
+def test_expected_rows_pair_each_input_with_its_answer(tmp_path: Path):
+    """批量试用的预填:每行「输入 | 期望答案」;没有答案、输入里带竖线的不要。"""
+    ds = tmp_path / "data" / "train.jsonl"
+    ds.parent.mkdir()
+    ds.write_text(
+        "\n".join(
+            json.dumps(r, ensure_ascii=False)
+            for r in [
+                {"instruction": "杯子破了", "output": "补发\n一个"},
+                {"instruction": "a | b", "output": "x"},
+                {"instruction": "没答案", "output": ""},
+                {"instruction": "信号灯", "input": "amber", "output": "L8"},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out = _run(tmp_path, "run-a", ds)
+    lines, source, shared = expected_rows(out, tmp_path, limit=5)
+    # 题目各不相同、没有共用任务说明:每行就是各自的指令
+    assert lines == ["杯子破了 | 补发 一个", "信号灯 amber | L8"]
+    assert (source, shared) == ("train.jsonl", "")
+
+
+def test_expected_rows_lift_the_shared_instruction_out_of_the_lines(tmp_path: Path):
+    """训练集里每条都是「同一段长说明 + 不同的小输入」时,说明单独给出,
+    每行只放小输入——这样发给模型的仍是训练时的「指令 + 空行 + 输入」。"""
+    ds = tmp_path / "data" / "train.jsonl"
+    ds.parent.mkdir()
+    long = "你是某公司的售后助理，请根据工单内容判断应该转给哪个处理组。"
+    ds.write_text(
+        "\n".join(
+            json.dumps(r, ensure_ascii=False)
+            for r in [
+                {"instruction": long, "input": "杯子破损", "output": "补发"},
+                {"instruction": long, "input": "物流慢", "output": "催单"},
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    out = _run(tmp_path, "run-a", ds)
+    lines, _, shared = expected_rows(out, tmp_path)
+    assert lines == ["杯子破损 | 补发", "物流慢 | 催单"]
+    assert shared == long
+
+
+def test_expected_rows_empty_without_a_local_dataset(tmp_path: Path):
+    out = _run(tmp_path, "run-a", tmp_path / "nope" / "train.jsonl")
+    out.mkdir(parents=True, exist_ok=True)
+    assert expected_rows(out, tmp_path) == ([], "", "")
