@@ -344,11 +344,14 @@ class SavedTrial:
 def list_saved_trials(project_root: Path, limit: int = 10) -> list[SavedTrial]:
     """``outputs/trials/`` 里已保存的批量试用,新的在前,最多 ``limit`` 份。
 
-    按文件名里的时间排序;读不了或不是批量试用格式的文件跳过。
+    按文件名里的 (时间, 同一秒内的序号) 从新到旧;读不了或不是批量试用格式的文件跳过。
     """
     folder = project_root / "outputs" / "trials"
     try:
-        paths = sorted(folder.glob("batch-trial-*.csv"), reverse=True)[: max(limit, 0)]
+        # 按 (时间, 同一秒内的序号) 倒序:同一秒存的第 2 份比「.csv」更新,按文件名倒序会排错
+        paths = sorted(folder.glob("batch-trial-*.csv"), key=_trial_sort_key, reverse=True)[
+            : max(limit, 0)
+        ]
     except OSError:
         return []
     trials: list[SavedTrial] = []
@@ -509,6 +512,30 @@ def append_correction(project_root: Path, model_label: str, row: dict[str, str])
     return path
 
 
+def replace_correction(
+    project_root: Path, model_label: str, row: dict[str, str]
+) -> tuple[list[dict[str, str]], int]:
+    """用 ``row`` 替换同一道题答案不同的行:返回 (整个文件, 拿掉了几行)。
+
+    这道题答案相同的行不动;答案为空时报错,文件不变。
+    """
+    record = {k: str(row.get(k, "")).strip() for k in ("instruction", "input", "output")}
+    if not record["output"]:
+        raise ValueError("正确答案为空：还没填答案的题不能补进训练数据")
+    path = Path(project_root) / "outputs" / "corrections" / f"{_safe_stem(model_label)}.json"
+    rows = load_corrections(path)
+    same_question = [
+        r
+        for r in rows
+        if (r["instruction"], r["input"]) == (record["instruction"], record["input"])
+    ]
+    kept = [r for r in rows if r not in same_question or r["output"] == record["output"]]
+    kept.append(record)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return kept, len(rows) - (len(kept) - 1)
+
+
 def has_correction(path: Path, row: dict[str, str]) -> bool:
     """这个补充数据文件里是否已有一模一样的一行(指令 / 输入 / 输出三项都相同)。"""
     target = {k: str(row.get(k, "")).strip() for k in ("instruction", "input", "output")}
@@ -530,12 +557,30 @@ def remove_correction(path: Path, index: int) -> list[dict[str, str]]:
     return kept
 
 
-def conflicting_answer(path: Path, row: dict[str, str]) -> str:
-    """同一道题(指令 / 输入相同)在这个文件里存过的不一样的答案;没有冲突时为空串。"""
+def update_correction(path: Path, index: int, output: str) -> list[dict[str, str]]:
+    """把第 index 行的答案换成 output,返回整个文件;下标越界时什么都不动,答案为空时报错。"""
+    answer = output.strip()
+    if not answer:
+        raise ValueError("答案不能为空")
+    rows = load_corrections(path)
+    if not 0 <= index < len(rows):
+        return rows
+    kept = [{**r, "output": answer} if _i == index else r for _i, r in enumerate(rows)]
+    path.write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return kept
+
+
+def conflicting_answer(path: Path, row: dict[str, str], skip: int | None = None) -> str:
+    """同一道题(指令 / 输入相同)在这个文件里存过的不一样的答案;没有冲突时为空串。
+
+    ``skip`` 是正在改的那一行的下标:改答案时要跳过它自己,不然它自己就算「另一个答案」。
+    """
     question = ("instruction", "input")
     target = {k: str(row.get(k, "")).strip() for k in question}
     output = str(row.get("output", "")).strip()
-    for item in load_corrections(path):
+    for _i, item in enumerate(load_corrections(path)):
+        if _i == skip:
+            continue
         if {k: str(item.get(k, "")) for k in question} == target and str(
             item.get("output", "")
         ).strip() != output:
@@ -584,6 +629,16 @@ def compare_trials(
 
 
 _STAMP_PATTERN = re.compile(r"^(\d{8}-\d{6})(?:-\d+)?$")
+
+
+def _trial_sort_key(path: Path) -> tuple[str, int]:
+    """文件 → (时间, 同一秒内的序号);没有序号的当第 1 份。"""
+    body = path.stem.removeprefix("batch-trial-")
+    matched = _STAMP_PATTERN.match(body)
+    if not matched:
+        return ("", 0)
+    serial = re.search(r"-(\d+)$", body[matched.end(1) :])
+    return (matched.group(1), int(serial.group(1)) if serial else 1)
 
 
 def _trial_stamp(stem: str) -> str:

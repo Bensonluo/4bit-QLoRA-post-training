@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,7 +23,9 @@ from src.inference.chat_engine import (
     has_correction,
     load_corrections,
     remove_correction,
+    replace_correction,
     stream_reply,
+    update_correction,
 )
 from src.inference.discovery import ChatModelOption, discover_chat_models
 from src.inference.prompt_suggestions import Suggestion
@@ -306,7 +310,7 @@ def _add_correction(model: str, row: dict[str, str]) -> tuple[Path, bool]:
 
 def _correction_toast(path: Path, added: bool) -> None:
     if added:
-        st.toast(f"已补进 `{path}`，到「训练」页用这个文件继续训练")
+        st.toast(f"已补进 `{path}`，到「训练」页拿这个文件去训练")
     else:
         st.toast(f"这道题已经在 `{path}` 里了，没有重复存")
 
@@ -396,6 +400,16 @@ def _pending_confirm(done_key: str) -> None:
         _store_correction(model, row)
         st.session_state[done_key] = True
         st.rerun()
+    if st.button("用新答案替换之前那行", key=f"chat_replace_{done_key}"):
+        st.session_state.pop(f"chat_pending_{done_key}", None)
+        try:
+            _, dropped = replace_correction(PROJECT_ROOT, model, row)
+        except (OSError, ValueError) as exc:
+            st.error(f"没能替换：{exc}")
+        else:
+            st.toast(f"已用新答案「{row['output']}」替换这道题之前存的 {dropped} 行")
+            st.session_state[done_key] = True
+            st.rerun()
 
 
 def _set_wrong_notes(notes: list[dict[str, Any]]) -> None:
@@ -740,12 +754,13 @@ if _single_turn:
             # 同一秒存了两份时名字会撞,给后一份加「第 N 份」
             _seen: dict[str, int] = {}
             _trial_names = []
+            # 「第 N 份」按显示出来的名字数:名字只到分钟,同一分钟里的几份名字相同,
+            # 不区分的话对比框会把两份认成同一份(拿一份和自己比)
             for _trial in _trials:
-                _seen[_trial.stamp] = _seen.get(_trial.stamp, 0) + 1
-                _nth = _seen[_trial.stamp]
-                _trial_names.append(
-                    _trial_label(_trial.stamp) + (f"（第 {_nth} 份）" if _nth > 1 else "")
-                )
+                _label = _trial_label(_trial.stamp)
+                _seen[_label] = _seen.get(_label, 0) + 1
+                _nth = _seen[_label]
+                _trial_names.append(_label + (f"（第 {_nth} 份）" if _nth > 1 else ""))
             st.caption("以前跑过的批量试用（新的在前，最多 10 份），点一份重新看表：")
             for _i, _trial in enumerate(_trials):
                 _name = _trial_names[_i]
@@ -828,7 +843,7 @@ if _corr_rows:
     with st.expander(f"📚 已补的训练数据（{len(_corr_rows)} 行）"):
         st.caption(
             f"在试用里改对后补进来的题都存在 `{_corr_path}`。到「训练」页把它选作数据集，"
-            "就能用它们继续训练。"
+            "就能拿它们训练出一个新模型（从底座重新开始，不是在当前这个模型上接着练）。"
             + (f" 只列出前 {_CORR_SHOWN} 行。" if len(_corr_rows) > _CORR_SHOWN else "")
         )
         _corr_shown = _corr_rows[:_CORR_SHOWN]
@@ -838,10 +853,34 @@ if _corr_rows:
                     "指令": r.get("instruction", ""),
                     "输入": r.get("input", ""),
                     "正确答案": r.get("output", ""),
+                    # 同一道题存了两个答案:训练时两边都会被学到,要在列表里让人看见
+                    "备注": (
+                        f"⚠️ 同题还有另一个答案「{_clash}」，请留一个"
+                        if (
+                            _clash := conflicting_answer(
+                                _corr_path, {k: str(v) for k, v in r.items()}, skip=_n - 1
+                            )
+                        )
+                        else ""
+                    ),
                 }
-                for r in _corr_shown
+                for _n, r in enumerate(_corr_shown, start=1)
             ]
         )
+        if action_button("🏋️ 拿这些补充数据去训练", key="chat_corr_train"):
+            # 页内交接(同 Data Wizard → 训练表单的先例):预填数据集字段后跳转
+            from ui.components.training_handoff import adapter_base, corrections_handoff
+
+            st.session_state["dataset_input"] = str(_corr_path)
+            st.session_state["corrections_handoff"] = corrections_handoff(
+                _corr_path,
+                len(_corr_rows),
+                str(loaded_adapter or loaded_base),
+                base_model=(
+                    adapter_base(Path(loaded_adapter)) if loaded_adapter else str(loaded_base)
+                ),
+            )
+            st.switch_page("views/00_Training_Lab.py")
         for _i, _r in enumerate(_corr_shown, start=1):
             with st.popover(f"🗑 删掉第 {_i} 行"):
                 st.write("删掉后这题不再用于训练；文件里无法恢复。")
@@ -853,6 +892,58 @@ if _corr_rows:
                     else:
                         st.toast("已删掉这一行")
                         st.rerun()
+            # 补错了直接改答案,不用删了重补。控件键带上这一行的内容:行被改过或前面删过行后,
+            # 输入框重新按文件里的答案预填,不会留着上一行的旧输入。
+            _edit_key = f"chat_corr_edit_{_i}_{zlib.crc32(json.dumps(_r, sort_keys=True).encode())}"
+            with st.popover(f"✏️ 改第 {_i} 行答案", key=f"chat_corr_editpop_{_edit_key}"):
+                _new_answer = st.text_input(
+                    "改这一行的正确答案", value=str(_r.get("output", "")), key=_edit_key
+                )
+                # 冲突提示和「替换」键要画在「保存」键的分支之外:重画后「保存」不再处于按下状态,
+                # 画在分支里的内容不会再出现(R234 踩过)。
+                _pending_key = f"chat_corr_pending_{_edit_key}"
+                _pending = st.session_state.get(_pending_key)
+                if _pending and _pending[0] != _new_answer.strip():
+                    # 输入框里的答案已经改了,旧答案的冲突提示不再适用
+                    st.session_state.pop(_pending_key, None)
+                    _pending = None
+                if _pending:
+                    st.error(
+                        f"同一道题已经存过另一个答案「{_pending[1]}」，和要存的「{_pending[0]}」不一样。"
+                        "可以删掉不对的那一行，或者用这里的答案替换它。"
+                    )
+                    if st.button("保存，并替换另一行", key=f"chat_corr_repl_{_edit_key}"):
+                        st.session_state.pop(_pending_key, None)
+                        try:
+                            replace_correction(
+                                PROJECT_ROOT,
+                                str(loaded_adapter or loaded_base),
+                                {**_r, "output": _pending[0]},
+                            )
+                        except (OSError, ValueError) as exc:
+                            st.error(f"没能替换：{exc}")
+                        else:
+                            st.toast("已用这个答案替换这道题的答案")
+                            st.rerun()
+                if st.button("保存改好的答案", key=f"chat_corr_save_{_edit_key}"):
+                    if not _new_answer.strip():
+                        st.error("答案不能为空。要拿掉这一行，请用「删掉第 N 行」。")
+                    else:
+                        try:
+                            _other = conflicting_answer(
+                                _corr_path, {**_r, "output": _new_answer}, skip=_i - 1
+                            )
+                            if _other:
+                                # 记为「待处理」再重画,由上面的 _pending 画提示和「替换」键
+                                st.session_state[_pending_key] = (_new_answer.strip(), _other)
+                                st.rerun()
+                            st.session_state.pop(_pending_key, None)
+                            update_correction(_corr_path, _i - 1, _new_answer)
+                        except (OSError, ValueError) as exc:
+                            st.error(f"没能改：{exc}")
+                        else:
+                            st.toast("已改好这一行")
+                            st.rerun()
 
 if not st.session_state["chat_messages"]:
     # 起步问题(R204):这个模型训练时见过的输入,点一条直接发送。

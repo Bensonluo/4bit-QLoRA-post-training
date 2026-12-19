@@ -340,6 +340,18 @@ with tab_configure:
             f"确认下方参数后点「开始训练」即可。"
         )
 
+    # 对话页交接：试用里改对的题补成了一份训练数据，带过来预填数据集字段
+    corrections_handoff_state = st.session_state.pop("corrections_handoff", None)
+    if corrections_handoff_state:
+        from ui.components.training_handoff import corrections_handoff_note
+
+        st.success(
+            f"数据集已从 **对话页的补充数据** 预填：`{corrections_handoff_state['path']}`"
+            f"（{corrections_handoff_state['rows']} 行，都是你在试用里改对的题）。"
+            "确认下方参数后点「开始训练」即可；数据集和参数都可以改。"
+            + corrections_handoff_note(int(corrections_handoff_state.get("rows", 0)))
+        )
+
     # 预检 → 表单继承（R185）：数据入口里通过预检的任务，其数据与长度带进表单。
     # 被动预填：读不到任务存储时静默走默认值，不拦训练台。
     preflight_handoff = resolve_preflight_handoff(
@@ -433,10 +445,18 @@ with tab_configure:
                 model_options_list = list(MODEL_OPTIONS.keys())
                 # 预检用的 tokenizer 是表单里的可选底座时选中它；本机目录等
                 # 选不到的标识不改底座（预检只证明该 tokenizer 本地可载）。
+                # 对话页交接带来的底座(被纠正的模型用的那个):表单里选得到就预先选它
+                _corrections_base = (corrections_handoff_state or {}).get("base_model") or ""
+                if _corrections_base in model_options_list:
+                    st.caption(
+                        f"底座预先选成 `{_corrections_base}`：和被纠正的那个模型是同一个底座。"
+                    )
                 preflight_base = (
                     preflight_handoff.model_name
                     if preflight_handoff is not None
                     and preflight_handoff.model_name in MODEL_OPTIONS
+                    else _corrections_base
+                    if _corrections_base in model_options_list
                     else (p_model if p_model in model_options_list else model_options_list[0])
                 )
                 model_name = st.selectbox(

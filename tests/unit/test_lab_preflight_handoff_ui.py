@@ -175,3 +175,87 @@ def test_edited_length_stays_until_the_preflight_changes(monkeypatch):
     assert not app.exception, [e.message for e in app.exception]
     _open_advanced(app)
     assert _length_box(app).value == 4096, "新的预检长度应替换旧值"
+
+
+def test_corrections_handoff_note_says_it_is_a_fresh_run_and_flags_few_rows():
+    """训练页只会从底座新训一个 LoRA,不是接着当前模型练:交接说明要如实写,行数很少时另加提醒。"""
+    from ui.components.training_handoff import FEW_ROWS, corrections_handoff_note
+
+    many = corrections_handoff_note(FEW_ROWS)
+    assert "不是在当前这个模型上接着练" in many
+    assert "行数很少" not in many
+    few = corrections_handoff_note(3)
+    assert "不是在当前这个模型上接着练" in few
+    assert "行数很少" in few and "3 行" in few
+
+
+def test_corrections_handoff_from_the_chat_page_prefills_the_dataset(monkeypatch):
+    """对话页「拿这些补充数据去训练」(R241):训练页写出横幅、数据集字段预填;横幅只出现一次。"""
+    from streamlit.testing.v1 import AppTest
+
+    app = AppTest.from_file(
+        str(Path(__file__).resolve().parents[2] / "ui" / "app.py"), default_timeout=60
+    )
+    # 交接内容和数据集字段在页面第一次画出来之前就在会话里(同真实的跳转)
+    app.session_state["corrections_handoff"] = {
+        "path": "/tmp/outputs/corrections/run-x.json",
+        "rows": 3,
+        "source": "chat_corrections",
+        "model": "run-x",
+        # 被纠正的模型的底座:表单里选得到就预先选它(新训的 LoRA 用同一个底座)
+        "base_model": "Qwen/Qwen3-1.7B",
+    }
+    app.session_state["dataset_input"] = "/tmp/outputs/corrections/run-x.json"
+    app.run()
+    app.switch_page("views/00_Training_Lab.py").run()
+    assert not app.exception, [e.message for e in app.exception]
+    banners = [str(x.value) for x in app.success if "对话页的补充数据" in str(x.value)]
+    assert len(banners) == 1 and "3 行" in banners[0] and "run-x.json" in banners[0]
+    assert "不是在当前这个模型上接着练" in banners[0] and "行数很少" in banners[0]
+    assert next(s for s in app.selectbox if s.label == "底座模型").value == "Qwen/Qwen3-1.7B"
+    assert any("同一个底座" in c.value and "Qwen/Qwen3-1.7B" in c.value for c in app.caption)
+    box = next(t for t in app.text_input if t.label == "数据集（HF 名称或本地路径）")
+    assert box.value == "/tmp/outputs/corrections/run-x.json"
+    app.run()
+    assert not any("对话页的补充数据" in str(x.value) for x in app.success), "横幅只出现一次"
+    assert next(t for t in app.text_input if t.label == "数据集（HF 名称或本地路径）").value == (
+        "/tmp/outputs/corrections/run-x.json"
+    )
+
+
+def test_a_correction_handoff_base_the_form_cannot_offer_keeps_the_preset(monkeypatch):
+    """底座不在表单的可选项里(本机目录等):不改底座,也不说选了它。"""
+    from streamlit.testing.v1 import AppTest
+
+    from ui.config import MODEL_OPTIONS
+
+    app = AppTest.from_file(
+        str(Path(__file__).resolve().parents[2] / "ui" / "app.py"), default_timeout=60
+    )
+    app.session_state["corrections_handoff"] = {
+        "path": "/tmp/outputs/corrections/local-model.json",
+        "rows": 3,
+        "source": "chat_corrections",
+        "model": "local-model",
+        "base_model": "/Users/someone/models/local-base",
+    }
+    app.session_state["dataset_input"] = "/tmp/outputs/corrections/local-model.json"
+    app.run()
+    app.switch_page("views/00_Training_Lab.py").run()
+    assert not app.exception, [e.message for e in app.exception]
+    chosen = next(s for s in app.selectbox if s.label == "底座模型").value
+    assert chosen in MODEL_OPTIONS and chosen != "/Users/someone/models/local-base"
+    assert not any("同一个底座" in c.value for c in app.caption)
+
+
+def test_adapter_base_is_read_from_the_adapter_config(tmp_path):
+    from ui.components.training_handoff import adapter_base
+
+    (tmp_path / "adapter_config.json").write_text(
+        '{"base_model_name_or_path": "Qwen/Qwen3-1.7B", "r": 8}', encoding="utf-8"
+    )
+    assert adapter_base(tmp_path) == "Qwen/Qwen3-1.7B"
+    assert adapter_base(tmp_path / "nope") == ""
+    (tmp_path / "broken").mkdir()
+    (tmp_path / "broken" / "adapter_config.json").write_text("{not json", encoding="utf-8")
+    assert adapter_base(tmp_path / "broken") == ""

@@ -901,3 +901,116 @@ class TestRemoveCorrection:
         )
         remove_correction(path, 0)
         assert not path.exists()
+
+
+class TestConflictingAnswerSkip:
+    def test_the_row_being_edited_is_not_a_conflict_with_itself(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, conflicting_answer
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        append_correction(tmp_path, "run-x", {"instruction": "i", "input": "", "output": "b"})
+        edited = {"instruction": "i", "input": "", "output": "c"}
+        assert conflicting_answer(path, edited, skip=0) == "b"
+        assert (
+            conflicting_answer(
+                path,
+                edited,
+                skip=0,
+            )
+            == "b"
+        )
+        only = tmp_path / "one.json"
+        only.write_text('[{"instruction": "i", "input": "", "output": "a"}]', encoding="utf-8")
+        assert conflicting_answer(only, edited, skip=0) == ""
+
+
+class TestReplaceConflicting:
+    def test_keeps_the_edited_row_and_drops_other_answers_to_the_same_question(
+        self, tmp_path
+    ) -> None:
+        from src.inference.chat_engine import (
+            append_correction,
+            load_corrections,
+            replace_correction,
+        )
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        append_correction(tmp_path, "run-x", {"instruction": "j", "input": "", "output": "x"})
+        append_correction(tmp_path, "run-x", {"instruction": "i", "input": "", "output": "b"})
+        kept, dropped = replace_correction(tmp_path, "run-x", {"instruction": "i", "output": " c "})
+        assert kept == [
+            {"instruction": "j", "input": "", "output": "x"},
+            {"instruction": "i", "input": "", "output": "c"},
+        ]
+        assert dropped == 2
+        assert load_corrections(path) == kept
+
+    def test_an_empty_answer_is_refused_and_nothing_is_written(self, tmp_path) -> None:
+        import pytest
+
+        from src.inference.chat_engine import (
+            append_correction,
+            load_corrections,
+            replace_correction,
+        )
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        append_correction(tmp_path, "run-x", {"instruction": "i", "input": "", "output": "b"})
+        with pytest.raises(ValueError):
+            replace_correction(tmp_path, "run-x", {"instruction": "i", "output": ""})
+        assert len(load_corrections(path)) == 2
+
+
+class TestUpdateCorrection:
+    def test_changes_only_the_answer_of_that_row(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, load_corrections, update_correction
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        append_correction(tmp_path, "run-x", {"instruction": "j", "input": "", "output": "b"})
+        assert update_correction(path, 0, " c ") == [
+            {"instruction": "i", "input": "", "output": "c"},
+            {"instruction": "j", "input": "", "output": "b"},
+        ]
+        assert load_corrections(path)[0]["output"] == "c"
+
+    def test_an_empty_answer_is_refused_and_an_index_out_of_range_changes_nothing(
+        self, tmp_path
+    ) -> None:
+        import pytest
+
+        from src.inference.chat_engine import append_correction, update_correction
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        with pytest.raises(ValueError):
+            update_correction(path, 0, "   ")
+        assert update_correction(path, 5, "c") == [{"instruction": "i", "input": "", "output": "a"}]
+
+
+class TestSavedTrialOrder:
+    def test_same_second_saves_are_listed_newest_first(self, tmp_path) -> None:
+        """同一秒存的两份:按文件名倒序会把第 2 份排到前面「.csv」的后面,要按 (时间, 序号) 排。"""
+        from src.inference.chat_engine import list_saved_trials, rows_to_csv, save_batch_csv
+
+        def _csv(n: int) -> str:
+            return rows_to_csv(
+                [{"输入": f"题{i}", "模型输出": "o", "_expected": None} for i in range(n)]
+            )
+
+        save_batch_csv(tmp_path, _csv(1), now=lambda: "20261219-100000")
+        save_batch_csv(tmp_path, _csv(2), now=lambda: "20261219-100000")
+        save_batch_csv(tmp_path, _csv(3), now=lambda: "20261219-100001")
+        assert [(t.stamp, t.n_rows, t.path.name) for t in list_saved_trials(tmp_path)] == [
+            ("20261219-100001", 3, "batch-trial-20261219-100001.csv"),
+            ("20261219-100000", 2, "batch-trial-20261219-100000-2.csv"),
+            ("20261219-100000", 1, "batch-trial-20261219-100000.csv"),
+        ]
