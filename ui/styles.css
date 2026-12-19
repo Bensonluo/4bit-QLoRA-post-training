@@ -71,4 +71,5 @@ h3 { font-size:.98rem!important; font-weight:600!important; }
 }
 @media(max-width:640px) {
  [data-testid="stMainBlockContainer"] { padding-top:4.25rem; }
+ [data-testid="stCode"] code { white-space:pre-wrap!important;overflow-wrap:anywhere; }
 }
