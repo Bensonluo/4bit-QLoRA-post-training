@@ -21,6 +21,7 @@ from ui.components.preflight_handoff import (
     apply_handoff_length,
     resolve_preflight_handoff,
 )
+from ui.components.reward_labels import reward_label
 from ui.components.run_ids import TRAINING_MIN_PREFIX, distinct_run_id_prefixes
 from ui.components.shell import display_navigation
 from ui.config import CONFIGS_DIR, MLFLOW_TRACKING_URI, MODEL_OPTIONS, PROJECT_ROOT
@@ -96,6 +97,14 @@ def _shown_path(path: Path) -> str:
         return path.resolve().relative_to(PROJECT_ROOT.resolve()).as_posix()
     except (ValueError, OSError):
         return str(path)
+
+
+def _remember_reference_confirmation() -> None:
+    """确认框在「待确认」消失后不再渲染，勾选状态要自己存。"""
+    if st.session_state.get("dpo_ref_confirm_box"):
+        st.session_state["dpo_ref_confirmed"] = st.session_state.get("dpo_ref_pending")
+    else:
+        st.session_state.pop("dpo_ref_confirmed", None)
 
 
 class _SubmitBlocked(Exception):
@@ -612,9 +621,11 @@ with tab_configure:
                     ref_model = st.selectbox(
                         "参考模型",
                         model_options_list,
-                        index=0,
+                        # 默认跟随底座模型：DPO 的参考模型就是训练起点（R306）
+                        index=model_options_list.index(preflight_base),
                         format_func=lambda x: f"{x} ({MODEL_OPTIONS[x]})",
-                        help="偏好锚定用的冻结模型——选小的省显存",
+                        help="训练期间冻结、用来衡量偏好偏移的模型，应与底座模型相同；"
+                        "换成更小的模型并不能降低显存占用，还可能因词表不一致训练失败。",
                     )
             elif technique == "grpo":
                 st.subheader("GRPO")
@@ -635,7 +646,9 @@ with tab_configure:
                         "奖励函数",
                         ["format", "accuracy", "length", "cosine", "llm_judge"],
                         default=["format", "accuracy"],
-                        help="已注册奖励（src/training/reward_engine.py）",
+                        format_func=reward_label,
+                        placeholder="至少选一个",
+                        help="评判模型答得好不好的标准，可多选；括号里是配置文件中的名字。",
                     )
 
             if advanced and is_cuda:
@@ -802,6 +815,18 @@ with tab_configure:
                 error = "GRPO 至少需要一个奖励函数。"
             if not error and register_model and not registry_name.strip():
                 error = "Registry 模型名不能为空（或取消勾选自动注册）。"
+            if not error and technique == "dpo" and ref_model != model_name:
+                # R307：参考模型应与底座相同（R306）。表单内改了底座，参考模型不会跟着变，
+                # 所以在启动前核对；确实要用不同参考模型的，勾选确认框后再点一次。
+                confirmed = st.session_state.get("dpo_ref_confirmed")
+                if confirmed != (model_name, ref_model):
+                    st.session_state["dpo_ref_pending"] = (model_name, ref_model)
+                    error = (
+                        f"参考模型（{ref_model}）与底座模型（{model_name}）不同。"
+                        "DPO 的参考模型应与底座相同，不同的话可能在加载时报错。"
+                        "要改成相同：在「参考模型」里选回底座模型。"
+                        "确实要用不同的参考模型：勾选下方的确认框，再点一次「开始训练」。"
+                    )
             if error:
                 st.error(error)
                 st.caption(_RESUBMIT_HINT)
@@ -838,6 +863,8 @@ with tab_configure:
                     run_name=run_name,
                 )
                 st.success(f"训练已启动：`{rid}`")
+                st.session_state.pop("dpo_ref_confirmed", None)
+                st.session_state.pop("dpo_ref_pending", None)
                 st.info("切换到**训练动态**标签页查看进度。")
             except Exception as e:
                 st.error(f"启动失败：{e}")
@@ -846,6 +873,27 @@ with tab_configure:
             # 只拦下这一次启动。不能用 st.stop()——那会把后面「训练动态」标签页
             # 的内容一并截掉,用户切过去看到的是一片空白(R273)。
             pass
+    # 确认框只在这组「底座 / 参考模型」仍待确认时出现；改回相同或换到别的技术就消失。
+    _ref_pending = st.session_state.get("dpo_ref_pending")
+    if (
+        _ref_pending is not None
+        and technique == "dpo"
+        and _ref_pending
+        == (
+            model_name,
+            ref_model,
+        )
+    ):
+        _pending_base, _pending_ref = _ref_pending
+        if st.checkbox(
+            "我确认使用与底座不同的参考模型",
+            value=st.session_state.get("dpo_ref_confirmed") == _ref_pending,
+            key="dpo_ref_confirm_box",
+            on_change=_remember_reference_confirmation,
+        ):
+            st.caption(
+                f"已确认：底座 {_pending_base}，参考模型 {_pending_ref}。再点一次「开始训练」。"
+            )
 
 
 # ── Activity Tab ────────────────────────────────────────────────
