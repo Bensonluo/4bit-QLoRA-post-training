@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import streamlit as st
 
 from ui.components.archive_navigation import archive_link, render_archive_source
+from ui.components.run_ids import RUN_STATUS_ZH
 from ui.components.shell import display_navigation
 from ui.config import MLFLOW_TRACKING_URI
 from ui.runtime import DISPLAY_ONLY, action_button
@@ -61,7 +62,10 @@ except Exception:
 exp_id_by_name = {name: eid for eid, name in all_experiments}
 
 # MLflow 状态枚举 → 中文显示(选项值仍为原始枚举,筛选逻辑不动)
-_STATUS_ZH = {"FINISHED": "已完成", "RUNNING": "运行中", "FAILED": "失败"}
+# RUNNING 只表示记录没有结束标记:进程被杀的旧运行也一直是这个状态(R283)。
+# 实验页不查进程,所以叫「未结束」;训练是否还在跑以训练实验室的训练动态为准。
+# 对照表和首页共用（R296），KILLED 是本页「标记为已中断」写入的状态（R293）。
+_STATUS_ZH = RUN_STATUS_ZH
 
 
 def _status_label(value: str) -> str:
@@ -134,7 +138,14 @@ with kpi[0]:
 with kpi[1]:
     st.metric("已完成", finished)
 with kpi[2]:
-    st.metric("运行中", running)
+    st.metric("未结束", running)
+    if running:
+        st.caption(
+            "这些记录没有结束标记——可能还在跑，也可能是被中断的旧运行。"
+            "训练是否还在进行，以训练实验室的「训练动态」为准。"
+        )
+        if action_button("查看训练动态"):
+            st.switch_page("views/00_Training_Lab.py", query_params={"tab": "activity"})
 with kpi[3]:
     st.metric("失败", failed, delta=f"-{failed}" if failed else None)
 
@@ -268,7 +279,15 @@ if selected_run:
     run_id = selected_run
     source = run_row.get("tags.evidence.source")
     source_label = "公开历史验证" if isinstance(source, str) and source.strip() else "本地实验"
-    st.caption(f"{run_label(run_id)} · {source_label} · 运行 ID：{run_id}")
+    # 标签里已经带短 ID 时（重名或未命名的运行），小字不再重复一遍
+    _id_part = (
+        ""
+        if f"（{short_ids[run_id]}）" in run_label(run_id)
+        else f" · 运行 ID：{short_ids[run_id]}"
+    )
+    st.caption(f"{run_label(run_id)} · {source_label}{_id_part}")
+    with st.popover("完整运行 ID"):  # 与训练实验室的运行卡同一做法（R274）
+        st.code(run_id)
 
     d1, d2 = st.columns(2)
     with d1, st.expander("参数"):
@@ -323,3 +342,20 @@ if selected_run:
             fetch_runs.clear()  # 30s TTL 缓存不清会让被删运行残留,与 caption 承诺矛盾(04 页 idiom)
             st.success("已删除。")
             st.rerun()
+
+    # 训练进程被强制结束时 MLflow 不会自动收尾，记录会一直是「未结束」（R283）。
+    # 这里只能由人确认后改状态：本页不查进程，无法判断是否真的还在跑（R293）。
+    if run_row.get("status") == "RUNNING":
+        with st.popover("✅ 标记为已中断", use_container_width=True):
+            st.caption(
+                "训练进程被强制结束后，记录会一直停在「未结束」。"
+                "先到「训练动态」确认这次训练已经不在跑了再标记："
+                "状态会改成「已中断」，参数和指标保持不变；改回去需要命令行。"
+            )
+            if action_button("标记为已中断", type="primary"):
+                from mlflow.tracking import MlflowClient
+
+                MlflowClient(MLFLOW_TRACKING_URI).set_terminated(run_id, status="KILLED")
+                fetch_runs.clear()
+                st.success("已标记为已中断。")
+                st.rerun()

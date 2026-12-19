@@ -25,6 +25,7 @@ from ui.components.run_ids import TRAINING_MIN_PREFIX, distinct_run_id_prefixes
 from ui.components.shell import display_navigation
 from ui.config import CONFIGS_DIR, MLFLOW_TRACKING_URI, MODEL_OPTIONS, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit
+from ui.views._lab_tab import ACTIVITY_TAB, CONFIGURE_TAB, default_lab_tab
 
 logger = logging.getLogger("qlora")
 
@@ -350,7 +351,9 @@ else:
 
 # ── Tabs ────────────────────────────────────────────────────────
 
-tab_configure, tab_activity = st.tabs(["⚙️ 配置", "📋 训练动态"])
+tab_configure, tab_activity = st.tabs(
+    [CONFIGURE_TAB, ACTIVITY_TAB], default=default_lab_tab(st.query_params)
+)
 
 # ── Configure Tab ───────────────────────────────────────────────
 

@@ -55,9 +55,13 @@ def test_experiments_kpi_table_and_filters_localized():
     中文(FINISHED→已完成);列名 key(tags.mlflow.runName 等)不动——那是
     数据契约,动的只有显示文案。"""
     source = _source(PAGE_EXP)
-    for label in ("运行总数", "已完成", "运行中", "失败"):
+    for label in ("运行总数", "已完成", "未结束", "失败"):
         assert f'st.metric("{label}"' in source, f"KPI 标签必须中文化:{label}"
-    assert '"FINISHED": "已完成"' in source, "状态枚举必须有显示层中文映射"
+    # R296 起对照表和首页共用（ui/components/run_ids.py），本页引用它而不是各写一份。
+    assert "_STATUS_ZH = RUN_STATUS_ZH" in source, "状态枚举必须有显示层中文映射"
+    from ui.components.run_ids import RUN_STATUS_ZH
+
+    assert RUN_STATUS_ZH["FINISHED"] == "已完成"
     for header in (
         '"运行名"',
         '"开始时间"',

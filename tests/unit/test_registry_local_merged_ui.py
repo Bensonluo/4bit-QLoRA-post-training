@@ -313,3 +313,14 @@ def test_count_covers_models_beyond_the_list_limit(tmp_path: Path) -> None:
         (merged / "config.json").write_text("{}", encoding="utf-8")
         (merged / "model.safetensors").write_bytes(b"x")
     assert _listed_count(tmp_path) == 31
+
+
+def test_empty_state_says_at_least_when_the_list_limit_is_reached():
+    """R286：清单最多取 31 个，超过时报的 31 只是下限，文案要说「至少」。"""
+    from ui.components.local_merged import MAX_MORE, empty_registry_message
+
+    exact = empty_registry_message(MAX_MORE)
+    capped = empty_registry_message(MAX_MORE + 1)
+    assert "至少" not in exact and f"本机已有 {MAX_MORE} 个" in exact, exact
+    assert f"本机已有至少 {MAX_MORE + 1} 个" in capped, capped
+    assert f"本机已有 {MAX_MORE} 个" in exact, exact

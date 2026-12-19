@@ -16,7 +16,7 @@ from src.workbench.intake_models import IntakeSession
 from src.workbench.intake_service import IntakeService
 from src.workbench.task_ids import short_task_id
 from ui import config, runtime
-from ui.components.run_ids import distinct_run_id_prefixes
+from ui.components.run_ids import RUN_STATUS_ZH, distinct_run_id_prefixes
 from ui.components.task_state import task_state
 
 SHOWCASE_ROOT = Path(__file__).resolve().parents[2]
@@ -237,11 +237,7 @@ def render_workspace() -> None:
                             if isinstance(run_id, str) and run_id.strip()
                             else "未记录",
                             "开始时间": _start_time(row.get("start_time")),
-                            "状态": {
-                                "FINISHED": "已完成",
-                                "RUNNING": "运行中",
-                                "FAILED": "失败",
-                            }.get(row.get("status"), row.get("status", "未知")),
+                            "状态": RUN_STATUS_ZH.get(row.get("status"), row.get("status", "未知")),
                             "来源": "公开历史验证"
                             if isinstance(source, str) and source.strip()
                             else "本地实验",

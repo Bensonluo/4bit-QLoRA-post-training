@@ -89,7 +89,10 @@ def empty_registry_message(n_local_merged: int, list_open: bool = False) -> str:
     清单已经展开时(list_open)不再叫用户去展开。
     """
     if n_local_merged > 0:
-        lead = f"注册表里还没有模型。本机已有 {n_local_merged} 个合并好的模型："
+        # 清单最多取 MAX_MORE + 1 个：报到这个数就说明还有更多，只能说「至少」
+        count = f"至少 {n_local_merged}" if n_local_merged > MAX_MORE else str(n_local_merged)
+        gap = "" if n_local_merged > MAX_MORE else " "  # 「至少」前不留空格
+        lead = f"注册表里还没有模型。本机已有{gap}{count} 个合并好的模型："
         if list_open:
             return lead + "上面展开的「本地已合并的模型」里就能直接登记。"
         return lead + "展开上面的「本地已合并的模型」就能直接登记。"

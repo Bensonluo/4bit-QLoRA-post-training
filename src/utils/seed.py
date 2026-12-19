@@ -3,7 +3,6 @@
 import random
 
 import numpy as np
-import torch
 
 
 def set_seed(seed: int, deterministic: bool = False) -> None:
@@ -13,6 +12,9 @@ def set_seed(seed: int, deterministic: bool = False) -> None:
         seed: Random seed value
         deterministic: Whether to use deterministic algorithms (slower but fully reproducible)
     """
+    # Imported here so that importing `src.utils` (which re-exports this module) does not load torch.
+    import torch
+
     random.seed(seed)
     np.random.seed(seed)
 
@@ -49,6 +51,8 @@ if __name__ == "__main__":
     print("Testing seed setting...")
 
     set_seed(42)
+
+    import torch
 
     # Generate some random values
     print(f"Random: {random.random()}")

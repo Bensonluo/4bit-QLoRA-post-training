@@ -87,3 +87,14 @@ def test_real_mlflow_history_filter_is_read_only(monkeypatch, tmp_path):
     selected = next(item for item in result.selectbox if item.label == "选择一个运行")
     assert selected.value == second.info.run_id
     assert snapshot() == before
+
+
+def test_run_id_in_the_caption_is_short_and_the_full_one_is_copyable(page):
+    """R287：实验页选中运行后的小字里是整条 32 位运行 ID，窄一点的窗口里会折行。
+    与训练实验室同一做法（R274）：小字放够区分的短前缀，完整 ID 放进可复制的代码块。"""
+    run_id = next(item for item in page.selectbox if item.label == "选择一个运行").value
+    caption = next(c.value for c in page.caption if "本地实验" in c.value)
+    assert run_id not in caption, caption
+    # 这里的运行未命名：标签是「未命名运行（aaaaaaaa）」，已经带了短 ID，小字不再重复
+    assert "运行 ID：" not in caption and run_id[:8] in caption, caption
+    assert any(run_id in code.value for code in page.code), "完整运行 ID 要能复制"

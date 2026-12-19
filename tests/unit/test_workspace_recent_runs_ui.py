@@ -108,3 +108,24 @@ def test_workspace_keeps_its_eight_character_floor_after_sharing_the_helper():
     assert distinct_run_id_prefixes(ids, TRAINING_MIN_PREFIX)[
         "12345678aa0000000000000000000001"
     ] == ("12345678aa00")
+
+
+def test_home_calls_a_run_without_an_end_unfinished_not_running(monkeypatch):
+    """R283 只改了实验页，首页的最近记录仍把 RUNNING 写成「运行中」。未结束的记录只要排进
+    最近 3 条就会显示错。两页共用同一套叫法（R296）。"""
+    from ui import queries
+    from ui.components import workspace
+
+    runs = pd.DataFrame(
+        [
+            {"run_id": "12345678aa000000", "status": "RUNNING", "tags.mlflow.runName": "stale"},
+            {"run_id": "12345678bb000000", "status": "KILLED", "tags.mlflow.runName": "stopped"},
+            {"run_id": "12345678cc000000", "status": "FINISHED", "tags.mlflow.runName": "ok"},
+        ]
+    )
+    monkeypatch.setattr(queries, "fetch_runs", lambda *_: runs)
+    monkeypatch.setattr(workspace, "load_tasks", lambda: ([], 0))
+    page = AppTest.from_file(str(ROOT / "ui/app.py"), default_timeout=30).run()
+    assert not page.exception
+    table = next(item.value for item in page.dataframe if "运行 ID" in item.value.columns)
+    assert table["状态"].tolist() == ["未结束", "已中断", "已完成"]

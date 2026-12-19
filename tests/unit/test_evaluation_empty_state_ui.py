@@ -96,3 +96,25 @@ def test_chat_system_prompt_help_generic():
     source = _source(PAGE_CHAT)
     assert "垂类任务" not in source and "主数据匹配" not in source
     assert "供应商名归一化" in source
+
+
+def test_entity_matching_empty_state_has_a_button_to_the_lab(monkeypatch, tmp_path):
+    """R284：真实浏览器里这个空态只有文字（「训练实验室 → 训练动态 → …」），
+    用户得自己去侧栏找。其他页的空态都带一个去训练实验室的按钮，这里补上。"""
+    import mlflow
+    from streamlit.testing.v1 import AppTest
+
+    from ui import runtime
+    from ui.components import archive_navigation
+
+    monkeypatch.setattr(runtime, "DISPLAY_ONLY", False)
+    monkeypatch.setattr(archive_navigation, "render_archive_source", lambda **kwargs: False)
+    monkeypatch.setattr(mlflow, "get_experiment_by_name", lambda *_: None)  # 不读本机 MLflow
+    monkeypatch.setattr(mlflow, "search_runs", lambda *_a, **_k: None)
+    # 评测文件目录指到空目录：有没有结果不取决于跑测试的机器
+    monkeypatch.setattr("ui.config.DOMAINS_DIR", tmp_path)
+    at = AppTest.from_file(str(PAGE_EVAL), default_timeout=60).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("该领域暂无评测数据" in w.value for w in at.warning), "前提：没有评测数据"
+    button = next(b for b in at.button if b.label == "🏋️ 去训练实验室")
+    assert button.proto.type == "primary"

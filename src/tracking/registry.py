@@ -23,11 +23,21 @@ from pathlib import Path
 from typing import Any
 
 from config.base import LoggingConfig
-from src.models.merger import merge_adapter_to_dir
 from src.utils.logging import console
 
 # Tracker protocol — both MLflowTracker and _NoOpTracker satisfy this surface.
 TrackerLike = Any  # avoid importing the tracker classes (cyclic with get_tracker)
+
+
+def merge_adapter_to_dir(*args: Any, **kwargs: Any) -> str:
+    """`src.models.merger.merge_adapter_to_dir` 的同名转发。
+
+    直接在模块顶部导入会连带加载 transformers / torch（本机约 3 秒），而读登记便签、
+    列出已合并模型的界面页也会导入本模块；所以到真正合并时再加载（R288）。
+    """
+    from src.models.merger import merge_adapter_to_dir as _merge
+
+    return _merge(*args, **kwargs)
 
 
 def register_trained_model(

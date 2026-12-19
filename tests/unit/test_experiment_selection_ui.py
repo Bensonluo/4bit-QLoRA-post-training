@@ -122,7 +122,8 @@ def test_second_same_named_run_details_and_delete_target_exact_id(browser):
         item.value for item in page.dataframe if list(item.value.columns) == ["参数", "值"]
     )
     assert dict(zip(params["参数"], params["值"]))["model.name"] == "model-b"
-    assert any(RUN_B in item.value for item in page.caption)
+    # R287 起小字里是短 ID；完整 ID 在「完整运行 ID」的代码块里
+    assert any(RUN_B in item.value for item in page.code)
     widget(page.button, "确认删除").click().run()
     assert not page.exception
     assert calls["deleted"] == [RUN_B]

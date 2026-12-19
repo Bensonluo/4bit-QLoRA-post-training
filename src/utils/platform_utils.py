@@ -6,11 +6,15 @@ Automatically detects and configures for the available hardware:
 - CPU fallback
 """
 
+from __future__ import annotations
+
 import logging
 import platform
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-import torch
+if TYPE_CHECKING:
+    import torch
 
 logger = logging.getLogger("qlora")
 
@@ -38,6 +42,10 @@ def detect_platform() -> PlatformInfo:
         PlatformInfo with detected capabilities.
     """
     is_apple_silicon = platform.processor() == "arm" and platform.system() == "Darwin"
+
+    # Imported here, not at the top: pages that only read a note or a run status
+    # go through `src.utils` and should not pay for loading torch.
+    import torch
 
     # Determine device
     if torch.cuda.is_available():
@@ -108,6 +116,8 @@ def get_torch_dtype(dtype_str: str, platform_info: PlatformInfo | None = None) -
 
     Falls back from bf16 to float16 on platforms that don't support bf16.
     """
+    import torch
+
     if platform_info is None:
         platform_info = detect_platform()
 

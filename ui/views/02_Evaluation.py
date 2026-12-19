@@ -171,6 +171,9 @@ if not data:
             "--model-path outputs/sft/<run> --test-file outputs/wizard/<dataset>/test.json",
             language="bash",
         )
+        # 文字指的那条路就在本页之外：给一个按钮，不用自己去侧栏找（与 01 / 04 / 06 页空态同一做法）
+        if action_button("🏋️ 去训练实验室", type="primary"):
+            st.switch_page("views/00_Training_Lab.py")
         st.markdown("2. 在下方导入历史评测结果")
     else:
         st.markdown("**可选操作：**")
