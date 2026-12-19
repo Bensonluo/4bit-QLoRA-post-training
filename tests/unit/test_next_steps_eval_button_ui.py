@@ -276,8 +276,8 @@ def test_generic_eval_wiring_pins():
     assert 'info.get("technique") == "entity_eval"' in source, (
         "Stop popover 的 eval 文案分支必须覆盖 entity_eval 行"
     )
-    # 行名中文化:两类评测行同显「领域评测」
-    assert '_tech in ("medical_eval", "entity_eval")' in source
+    # 行名中文化:两类评测行同显「领域评测」(R190 起由 describe_run 的标签表给出)
+    assert "describe_run(info, PROJECT_ROOT)" in source
     # 终端等价命令在场(按钮主、命令辅——与 R112/R113 双路惯例一致)
     assert "scripts/eval_entity_match.py" in source
 

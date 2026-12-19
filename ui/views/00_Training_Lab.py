@@ -13,8 +13,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import streamlit as st
 import yaml
 
+from src.tracking.next_steps import describe_run
 from src.utils.platform_utils import get_platform
 from ui.components.charts import make_metric_timeseries
+from ui.components.preflight_handoff import (
+    LENGTH_INPUT_KEY,
+    apply_handoff_length,
+    resolve_preflight_handoff,
+)
 from ui.components.shell import display_navigation
 from ui.config import CONFIGS_DIR, MLFLOW_TRACKING_URI, MODEL_OPTIONS, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit
@@ -326,6 +332,25 @@ with tab_configure:
             f"确认下方参数后点「开始训练」即可。"
         )
 
+    # 预检 → 表单继承（R185）：数据入口里通过预检的任务，其数据与长度带进表单。
+    # 被动预填：读不到任务存储时静默走默认值，不拦训练台。
+    preflight_handoff = resolve_preflight_handoff(
+        st.session_state.get("intake_id"),
+        PROJECT_ROOT / "outputs" / "workbench" / "intake",
+        **({"read_only": True} if DISPLAY_ONLY else {}),
+    )
+    dataset_applied = False
+    if preflight_handoff is not None:
+        if "dataset_input" not in st.session_state:
+            st.session_state["dataset_input"] = preflight_handoff.dataset_path
+            dataset_applied = True
+        apply_handoff_length(preflight_handoff, st.session_state, writable=not DISPLAY_ONLY)
+        st.caption(
+            f"已带入数据入口里通过预检的结论：最大长度 **{preflight_handoff.max_length} tokens**"
+            + (f"，数据集 `{preflight_handoff.dataset_path}`。" if dataset_applied else "。")
+            + "两项都可以在表单里修改（长度在「高级参数」中）。"
+        )
+
     col_form, col_preview = st.columns([7, 4], gap="large")
 
     with col_form:
@@ -374,6 +399,8 @@ with tab_configure:
         # 无条件读这些变量，隐藏的专家参数以预设值流入契约，而不是凭空消失
         validation_split = 0.1
         max_length = 512
+        if preflight_handoff is not None:
+            max_length = preflight_handoff.max_length
         batch_size = 1
         grad_accum = p_grad_accum
         lora_r = p_r
@@ -396,10 +423,18 @@ with tab_configure:
             c1, c2 = st.columns([3, 1])
             with c1:
                 model_options_list = list(MODEL_OPTIONS.keys())
+                # 预检用的 tokenizer 是表单里的可选底座时选中它；本机目录等
+                # 选不到的标识不改底座（预检只证明该 tokenizer 本地可载）。
+                preflight_base = (
+                    preflight_handoff.model_name
+                    if preflight_handoff is not None
+                    and preflight_handoff.model_name in MODEL_OPTIONS
+                    else (p_model if p_model in model_options_list else model_options_list[0])
+                )
                 model_name = st.selectbox(
                     "底座模型",
                     model_options_list,
-                    index=model_options_list.index(p_model) if p_model in model_options_list else 0,
+                    index=model_options_list.index(preflight_base),
                     format_func=lambda x: f"{x} ({MODEL_OPTIONS[x]})",
                 )
             with c2:
@@ -430,7 +465,13 @@ with tab_configure:
                         validation_split = st.slider("验证集比例", 0.05, 0.3, 0.1, 0.05)
                     with data_cols[1]:
                         max_length = st.number_input(
-                            "最大长度", 128, 8192, 512, 64, help="序列长度预算（token）"
+                            "最大长度",
+                            128,
+                            8192,
+                            max_length,
+                            64,
+                            key=LENGTH_INPUT_KEY,
+                            help="序列长度预算（token）",
                         )
                     optimizer_cols = st.columns(3)
                     with optimizer_cols[0]:
@@ -771,12 +812,19 @@ def _render_activity() -> None:
             with st.container(border=True):
                 c1, c2, c3, c4 = st.columns([3, 1, 1, 1])
                 with c1:
-                    st.markdown(f"**{run_id}**")
+                    # 标题说「哪个底座、哪份数据」（MLflow 运行表 / W&B 显示名的做法）；
+                    # run id 降为小字——下一步与 Chat 的指引仍按它指路。
+                    heading = describe_run(info, PROJECT_ROOT) if info else None
+                    st.markdown(f"**{heading.title if heading and heading.title else run_id}**")
                     if info:
-                        # 评测行显示中文名（R113/R120）：领域/通用评测与训练同池
-                        _tech = info.get("technique", "?")
-                        _tech = "领域评测" if _tech in ("medical_eval", "entity_eval") else _tech
-                        st.caption(f"技术：{_tech} | PID：{info.get('pid', '?')}")
+                        _details = []
+                        if heading and heading.caption:
+                            _details.append(heading.caption)
+                        if heading and heading.started:
+                            _details.append(f"开始 {heading.started.strftime('%m-%d %H:%M')}")
+                        _details.append(f"PID：{info.get('pid', '?')}")
+                        _details.append(f"运行 ID：{run_id}")
+                        st.caption(" | ".join(_details))
                 with c2:
                     status_color = {"running": "🟢", "finished": "✅", "failed": "🔴"}.get(
                         status, "⚪"

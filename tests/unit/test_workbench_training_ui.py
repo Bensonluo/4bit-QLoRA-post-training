@@ -1,12 +1,14 @@
 """Workbench interactions dispatch only explicit training actions to the service."""
 
 import json
+import re
 from copy import deepcopy
 
 import pytest
 
 pytest.importorskip("streamlit")
 
+from src.workbench.intake_service import IntakeService
 from tests.unit import test_data_intake_ui as intake_ui
 from tests.unit.test_full_data import FULL, approved
 
@@ -94,7 +96,9 @@ def test_same_page_prepare_start_logs_stop_are_explicit_actions(training_page):
     page.selectbox(key="intake_select").select(session.session_id).run()
     assert not page.exception
     assert calls == []
-    next(t for t in page.text_input if t.label == "本地基础模型目录").input("/tmp/local-base")
+    next(t for t in page.text_input if t.label == "本地基础模型目录" and t.proto.form_id).input(
+        "/tmp/local-base"
+    )
     button(page, "准备本轮训练方案").click().run()
     assert not page.exception
     assert calls[0][:3] == ("prepare", session.session_id, "/tmp/local-base")
@@ -138,7 +142,9 @@ def test_running_training_shows_live_curve_without_verdict(training_page, tmp_pa
         trainer.log({"loss": 2.0 - 0.1 * step})
     page.run()
     page.selectbox(key="intake_select").select(session.session_id).run()
-    next(t for t in page.text_input if t.label == "本地基础模型目录").input("/tmp/local-base").run()
+    next(t for t in page.text_input if t.label == "本地基础模型目录" and t.proto.form_id).input(
+        "/tmp/local-base"
+    ).run()
     button(page, "准备本轮训练方案").click().run()
     assert not page.exception
     records[0]["output_dir"] = str(live_output)
@@ -235,7 +241,9 @@ def test_prepared_run_shows_task_spec_before_launch_button(training_page):
     page.run()
     page.selectbox(key="intake_select").select(session.session_id).run()
     assert not page.exception
-    next(t for t in page.text_input if t.label == "本地基础模型目录").input("/tmp/local-base")
+    next(t for t in page.text_input if t.label == "本地基础模型目录" and t.proto.form_id).input(
+        "/tmp/local-base"
+    )
     button(page, "准备本轮训练方案").click().run()
     assert not page.exception
     labels = [expander.label for expander in page.expander]
@@ -707,7 +715,7 @@ def test_manual_training_parameters_have_plain_language_guidance(training_page):
     assert any("4-bit 量化＝" in caption.value for caption in page.caption)
     assert any(caption.value.startswith("推荐起步值（小数据）：") for caption in page.caption)
     # 指引与表单同时在场:默认值即推荐起步值,用户可以直接准备训练
-    next(t for t in page.text_input if t.label == "本地基础模型目录")
+    next(t for t in page.text_input if t.label == "本地基础模型目录" and t.proto.form_id)
     next(b for b in page.button if b.label == "准备本轮训练方案")
 
 
@@ -730,9 +738,11 @@ def test_learning_rate_tier_suggestion_fills_lower_tier_on_request(training_page
     assert lr_input.value == pytest.approx(0.0001)
     # 建议只是预填:用户仍可手改,且手改值进入训练准备参数
     next(field for field in page.number_input if field.label == "学习率").set_value(0.0003).run()
-    next(field for field in page.text_input if field.label == "本地基础模型目录").input(
-        "/tmp/local-base"
-    )
+    next(
+        field
+        for field in page.text_input
+        if field.label == "本地基础模型目录" and field.proto.form_id
+    ).input("/tmp/local-base")
     button(page, "准备本轮训练方案").click().run()
     assert not page.exception
     assert calls[0][3]["training_options"]["learning_rate"] == pytest.approx(0.0003)
@@ -1077,3 +1087,100 @@ def test_gguf_compare_prefills_existing_tools_and_follows_export_until_overridde
     assert page.text_input(key="eval_gguf_dir_fixture-defaults").value == manual_dir
     assert page.text_input(key="eval_gguf_runtime_fixture-defaults").value == manual_runtime
     assert not page.exception
+
+
+def _passed_preflight(service, monkeypatch, tokenizer, status="passed"):
+    """The page reads a task whose training preflight carries the given tokenizer.
+
+    The page builds its own service over the same store, so the overlay goes on
+    the class, not on the fixture's instance.
+    """
+    original = IntakeService.load
+
+    def load(self, session_id):
+        current = original(self, session_id)
+        current.training_preflight = {
+            "status": status,
+            "max_length": 1536,
+            "tokenizer": {"name_or_path": tokenizer},
+            # The page also renders the report block, which reads these.
+            "issues": [],
+            "splits": {},
+            "rows": [],
+            "scope_note": "只验证当前不可变数据的分区与 token 消费。",
+        }
+        return current
+
+    monkeypatch.setattr(IntakeService, "load", load)
+
+
+def _length_box(page):
+    return next(n for n in page.number_input if n.label == "本轮训练最大 token 长度")
+
+
+def _base_box(page):
+    """The training form's field; the learnability probe above carries the same label."""
+    return next(t for t in page.text_input if t.label == "本地基础模型目录" and t.proto.form_id)
+
+
+def _open_form(page, session):
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+
+
+def test_training_form_takes_length_and_existing_directory_from_passed_preflight(
+    training_page, monkeypatch, tmp_path
+):
+    """The page checks tokens at one length and then offered a training form starting
+    at another. A passed preflight sets the form's length, and prefills the base
+    directory when the tokenizer was read from one that exists."""
+    service, session, page, calls, _records = training_page
+    base = tmp_path / "base"
+    base.mkdir()
+    _passed_preflight(service, monkeypatch, str(base / ".." / "base"))
+    _open_form(page, session)
+    assert _length_box(page).value == 1536
+    assert _base_box(page).value == str(base)
+    assert any("已带入" in c.value and "1536" in c.value for c in page.caption)
+    assert calls == [], "a prefill starts nothing"
+
+
+def test_training_form_takes_length_but_not_a_repository_id(training_page, monkeypatch):
+    service, session, page, _calls, _records = training_page
+    _passed_preflight(service, monkeypatch, "Qwen/Qwen3-1.7B")
+    _open_form(page, session)
+    assert _length_box(page).value == 1536
+    assert not _base_box(page).value, "a cached id proves the tokenizer, not the weights"
+
+
+def test_training_form_keeps_its_defaults_without_a_passed_preflight(training_page, monkeypatch):
+    service, session, page, _calls, _records = training_page
+    _passed_preflight(service, monkeypatch, "unused", status="warnings")
+    _open_form(page, session)
+    assert _length_box(page).value == 1024
+    assert not _base_box(page).value
+    assert not any("已带入" in c.value for c in page.caption)
+
+
+def test_training_form_keeps_an_edited_length(training_page, monkeypatch, tmp_path):
+    service, session, page, _calls, _records = training_page
+    _passed_preflight(service, monkeypatch, str(tmp_path))
+    _open_form(page, session)
+    _length_box(page).set_value(768).run()
+    assert not page.exception
+    assert _length_box(page).value == 768
+
+
+def test_base_model_directory_inputs_share_one_name():
+    """One thing, one name. The page had 「本地模型目录」「本地模型路径」「本地候选
+    模型目录」「本地基础模型目录（已准备好权重）」 for the base-model directory a
+    user is asked to provide; a reader cannot tell whether they are four different
+    things. The tokenizer field keeps its own name: it is another thing."""
+    source = (intake_ui.PAGE).read_text(encoding="utf-8")
+    labels = set(re.findall(r'st\.(?:text_input|text_area)\(\s*"(本地[^"]*)"', source))
+    assert labels == {
+        "本地基础模型目录",
+        "本地基础模型目录（每行一个）",
+        "本地 tokenizer 目录或已缓存标识",
+    }

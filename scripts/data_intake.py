@@ -963,7 +963,7 @@ def main() -> int:
                         candidates = [
                             item["model_path"]
                             for item in discover_local_models()
-                            if item["status"] == "available"
+                            if item["status"] == "available" and item.get("kind_reason") is None
                         ]
                     if not candidates:
                         raise ValueError(

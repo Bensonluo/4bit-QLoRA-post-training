@@ -155,3 +155,21 @@ def test_triage_absent_for_finished_run_and_expander_label_pinned(tmp_path, monk
     source = PAGE_LAB.read_text(encoding="utf-8")
     assert 'st.expander("🩹 失败诊断与重试")' in source, "急救包 expander 标签钉"
     assert 'if status == "failed":' in source, "急救包必须以 failed 状态门控"
+
+
+def test_run_row_is_titled_by_model_and_data_not_by_its_id(tmp_path, monkeypatch):
+    """R190：「训练动态」里一条已完成的运行，标题只有 run id（一串哈希），
+    小字是「技术：workbench_sft | PID」。哪个底座、哪份数据、什么时候跑的，
+    整行都没说。标题改成可读名称；id 保留在小字里（下一步与 Chat 的指引用它）。"""
+    _stage_run(tmp_path, 0, "epoch 1 done")
+    meta_path = tmp_path / "outputs" / ".run_meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    meta["run-x"]["start_time"] = 1_800_000_000.0
+    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    page = _boot_lab(monkeypatch, tmp_path)
+    assert not page.exception, [e.message for e in page.exception]
+    titles = [m.value for m in page.markdown if m.value.startswith("**")]
+    assert "**SFT · Qwen/Qwen2.5-1.5B-Instruct · yahma/alpaca-cleaned**" in titles, titles
+    assert "**run-x**" not in titles
+    caption = next(c.value for c in page.caption if "运行 ID：run-x" in c.value)
+    assert "技术：SFT" in caption and "开始" in caption

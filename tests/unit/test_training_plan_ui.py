@@ -167,7 +167,7 @@ def test_discovered_complete_models_can_be_selected_without_manual_paths(
     selector = page.multiselect(key=f"plan_discovered_{session.session_id}")
     assert selector.value == []
     assert len(selector.options) == 1
-    selector.select("/tmp/prepared").run()
+    selector.select("Prepared · /tmp/prepared").run()
     assert page.text_area(key=f"plan_models_{session.session_id}").value == ""
     assert calls == []
     next(item for item in page.text_input if item.label == "支持工具调用的模型名称").input(
@@ -176,3 +176,41 @@ def test_discovered_complete_models_can_be_selected_without_manual_paths(
     button(page, "让 Agent 推荐训练方案").click().run()
     assert not page.exception
     assert calls[0][1] == ["/tmp/prepared"]
+
+
+def test_candidate_list_keeps_out_models_that_cannot_be_fine_tuned(planning_page, monkeypatch):
+    """「本机已准备的候选模型」 listed every complete model, embedding models and
+    MLX-format weights among the language models. Those two kinds leave the list and
+    are named, with the reason, right under it — nothing disappears without a word.
+    A model whose kind is not recognised stays selectable."""
+    import src.workbench.local_models as local_models
+
+    _, session, page, calls, _, _ = planning_page
+    monkeypatch.setattr(
+        local_models,
+        "discover_local_models",
+        lambda: [
+            {"name": name, "model_path": path, "status": "available", "issues": [], **rest}
+            for name, path, rest in (
+                ("Qwen3-1.7B", "/tmp/qwen", {"kind": "language_model", "kind_reason": None}),
+                (
+                    "bge-small",
+                    "/tmp/bge",
+                    {
+                        "kind": "embedding",
+                        "kind_reason": "嵌入模型：输出向量，不是可微调的语言模型。",
+                    },
+                ),
+                ("/tmp/mlx", "/tmp/mlx", {"kind": "mlx", "kind_reason": "MLX 格式权重。"}),
+                ("/tmp/new", "/tmp/new", {"kind": "unknown", "kind_reason": None}),
+            )
+        ],
+    )
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    selector = page.multiselect(key=f"plan_discovered_{session.session_id}")
+    assert selector.options == ["Qwen3-1.7B · /tmp/qwen", "/tmp/new · /tmp/new"]
+    captions = " ".join(item.value for item in page.caption)
+    assert "2" in captions and "嵌入模型" in captions and "MLX" in captions
+    assert calls == []

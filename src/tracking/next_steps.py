@@ -8,12 +8,16 @@ adapter 在哪、向导是否备好了评测集、是否已配置自动注册—
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import yaml
 
 from src.data.preflight import looks_like_local_path
+from src.workbench.task_ids import short_task_id
 
 
 @dataclass(frozen=True)
@@ -79,3 +83,98 @@ def summarize_run_artifacts(config_path: Path, project_root: Path) -> RunArtifac
         eval_sets=eval_sets,
         registered_name=registered_name,
     )
+
+
+TECHNIQUE_LABELS = {
+    "workbench_sft": "SFT 微调",
+    "sft": "SFT",
+    "domain": "领域微调",
+    "dpo": "DPO",
+    "grpo": "GRPO",
+    "medical_eval": "领域评测",
+    "entity_eval": "领域评测",
+}
+
+
+@dataclass(frozen=True)
+class RunHeading:
+    """A run as a person reads it: what was run, on which model and data.
+
+    `title` is empty only for a record that says nothing; the page then shows
+    the run id. `caption` is the line under the title without the start time.
+    """
+
+    title: str
+    caption: str
+    started: datetime | None = None
+
+
+_DIGEST = re.compile(r"[0-9a-f]{16,64}")
+_FOLDER_NOISE = {"snapshots", "blobs", "hub", "cache", "models", "home", "merged"}
+
+
+def _model_short_name(model_name: str) -> str:
+    """A hub cache path (`…/hub/Qwen/Qwen3-1___7B`) is shown as `org/name`; a
+    hub id or a plain directory name is kept as it is."""
+    if not looks_like_local_path(model_name):
+        return model_name
+    path = Path(model_name)
+    if path.name:
+        parts = path.parts
+        if any(part.startswith("models--") for part in parts):
+            folder = next(part for part in parts if part.startswith("models--"))
+            return "/".join(folder.removeprefix("models--").split("--"))
+        if len(parts) > 1 and parts[-2] not in _FOLDER_NOISE:
+            return f"{parts[-2]}/{parts[-1]}"
+    return path.name
+
+
+def _dataset_short_name(dataset_name: str) -> str:
+    """A local file split (`…/tickets/train.json`) is named by its dataset
+    folder; a hub name (`org/dataset`) is kept whole. The workbench stores a
+    split under `…/datasets/intake-<id>/splits/<digest>/train.jsonl`, where both
+    ids are digests: the task id is the part a person can still match."""
+    if not looks_like_local_path(dataset_name):
+        return dataset_name
+    path = Path(dataset_name)
+    parts = path.parts
+    if "splits" in parts:
+        folder = parts[parts.index("splits") - 1] if parts.index("splits") else ""
+        if folder.startswith("intake-"):
+            # The intake page's task list ends each row with the start of the same
+            # id: the two pages can be matched by eye.
+            return f"数据入口任务 {short_task_id(folder.removeprefix('intake-'))}"
+        # A wizard-style folder name is readable; a digest folder is cut to 8.
+        return folder if not _DIGEST.fullmatch(folder) else folder[:8]
+    if path.stem in {"train", "val", "test", "valid", "validation"}:
+        return path.parent.name
+    return path.name
+
+
+def describe_run(info: Mapping, project_root: Path) -> RunHeading:
+    """Name a run from its record: technique label, base model, dataset, start.
+
+    Reads the run's config for the model and dataset. A config that is missing
+    or unreadable leaves those parts out rather than failing the row.
+    """
+    technique = str(info.get("technique", "") or "")
+    label = TECHNIQUE_LABELS.get(technique, technique)
+    parts = [label] if label else []
+    if technique in ("medical_eval", "entity_eval"):
+        model_path = str(info.get("model_path", "") or "")
+        if model_path:
+            parts.append(Path(model_path).name)
+    else:
+        config_path = str(info.get("config_path", "") or "")
+        if config_path:
+            artifacts = summarize_run_artifacts(Path(config_path), project_root)
+            if artifacts.model_name:
+                parts.append(_model_short_name(artifacts.model_name))
+            if artifacts.dataset_name:
+                parts.append(_dataset_short_name(artifacts.dataset_name))
+    caption = f"技术：{label}" if label else ""
+    started = None
+    raw_start = info.get("start_time")
+    if isinstance(raw_start, (int, float)) and not isinstance(raw_start, bool) and raw_start > 0:
+        started = datetime.fromtimestamp(raw_start).astimezone()
+    return RunHeading(title=" · ".join(parts), caption=caption, started=started)

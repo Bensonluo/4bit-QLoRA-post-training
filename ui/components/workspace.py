@@ -14,6 +14,7 @@ import streamlit as st
 
 from src.workbench.intake_models import IntakeSession
 from src.workbench.intake_service import IntakeService
+from src.workbench.task_ids import short_task_id
 from ui import config, runtime
 from ui.components.task_state import task_state
 
@@ -125,7 +126,7 @@ def render_workspace() -> None:
             )
         if runtime.DISPLAY_ONLY and sessions:
             recent = sessions[0]
-            st.text(f"最近创建：{recent.goal} · {recent.session_id[:8]}")
+            st.text(f"最近创建：{recent.goal} · {short_task_id(recent.session_id)}")
 
         from ui.components.examples import render_examples
         from ui.components.showcase import render_history_summary
@@ -198,7 +199,7 @@ def render_workspace() -> None:
                                 )
                                 scope = "样例" if session.source.scope == "sample" else "全量资料"
                                 st.caption(
-                                    f"{session.source.name} · {len(session.source.rows)} 条{scope} · {session.session_id[:8]}"
+                                    f"{session.source.name} · {len(session.source.rows)} 条{scope} · {short_task_id(session.session_id)}"
                                 )
                                 st.write(state.hint)
                             with action:

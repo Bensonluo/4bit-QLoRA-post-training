@@ -27,7 +27,7 @@ def test_display_home_names_and_opens_latest_real_task_without_writes(monkeypatc
     page = AppTest.from_file(str(ROOT / "ui/app.py"), default_timeout=45).run()
     clean(page)
     assert any(
-        text.value == f"最近创建：{latest.goal} · {latest.session_id[:8]}" for text in page.text
+        text.value == f"最近创建：{latest.goal} · {latest.session_id[:6]}" for text in page.text
     )
     entry = next(item for item in page.button if item.label == "浏览最近创建的任务")
     entry.click().run()

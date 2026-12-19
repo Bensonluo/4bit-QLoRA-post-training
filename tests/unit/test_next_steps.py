@@ -156,3 +156,106 @@ def test_config_template_is_valid_yaml(tmp_path) -> None:
     parsed = yaml.safe_load(cfg.read_text(encoding="utf-8"))
     assert set(parsed) == {"model", "training", "data", "logging"}
     assert parsed["logging"]["register_model"] is True
+
+
+def _config(
+    tmp_path, model="Qwen/Qwen2.5-1.5B-Instruct", dataset="outputs/wizard/tickets/train.json"
+):
+    path = tmp_path / "cfg.yaml"
+    path.write_text(
+        f"model:\n  name: {model}\ndata:\n  dataset_name: {dataset}\n", encoding="utf-8"
+    )
+    return str(path)
+
+
+def test_run_heading_names_what_was_run_and_when(tmp_path):
+    """A finished run was titled by its id alone (`wb-…`, a hash) over a caption
+    of `technique | PID`. Neither says which base model, which data, or when.
+    MLflow's run table and W&B's display name both put the readable facts first
+    and keep the id as the stable key underneath."""
+    from datetime import datetime
+
+    from src.tracking.next_steps import describe_run
+
+    heading = describe_run(
+        {
+            "technique": "workbench_sft",
+            "config_path": _config(tmp_path),
+            "start_time": 1_800_000_000.0,
+        },
+        tmp_path,
+    )
+    assert heading.title == "SFT 微调 · Qwen/Qwen2.5-1.5B-Instruct · tickets"
+    assert heading.caption == "技术：SFT 微调"  # the start time is appended by the page
+    assert isinstance(heading.started, datetime)
+
+
+def test_run_heading_for_eval_and_for_records_it_cannot_read(tmp_path):
+    """An eval row has no config of its own: it is named after the model it
+    judged. A record with no readable config keeps a heading from what it does
+    have — the page falls back to the run id only when nothing is known."""
+    from src.tracking.next_steps import describe_run
+
+    evaluation = describe_run(
+        {
+            "technique": "entity_eval",
+            "config_path": "",
+            "model_path": str(tmp_path / "outputs" / "merged" / "wb-abc"),
+            "start_time": 1_800_000_000.0,
+        },
+        tmp_path,
+    )
+    assert evaluation.title == "领域评测 · wb-abc"
+    assert evaluation.caption == "技术：领域评测"
+
+    broken = describe_run(
+        {"technique": "sft", "config_path": str(tmp_path / "missing.yaml")}, tmp_path
+    )
+    assert broken.title == "SFT"
+    assert broken.caption == "技术：SFT"
+    assert broken.started is None
+
+
+def test_run_heading_dataset_name_keeps_a_hub_name_whole(tmp_path):
+    from src.tracking.next_steps import describe_run
+
+    heading = describe_run(
+        {"technique": "dpo", "config_path": _config(tmp_path, dataset="yahma/alpaca-cleaned")},
+        tmp_path,
+    )
+    assert heading.title == "DPO · Qwen/Qwen2.5-1.5B-Instruct · yahma/alpaca-cleaned"
+
+
+def test_run_heading_shortens_a_hub_cache_path_and_a_workbench_split(tmp_path):
+    """Real workbench runs name the base by its cache path and the dataset by a
+    64-character digest. The row then read as a longer hash than before."""
+    from src.tracking.next_steps import describe_run
+
+    dataset = (
+        "/private/tmp/live/datasets/intake-efc5ccda44ab4d80b0823eedc2c13816/splits/"
+        "51fc37894ca7e7c4c2729d36fcede2573986aed8011eb15d8eaa889c34546e5f/train.jsonl"
+    )
+    local = "/Users/me/.cache/huggingface/hub/Qwen/Qwen3-1___7B"
+    heading = describe_run(
+        {"technique": "workbench_sft", "config_path": _config(tmp_path, local, dataset)}, tmp_path
+    )
+    assert heading.title == "SFT 微调 · Qwen/Qwen3-1___7B · 数据入口任务 efc5cc"
+    snapshot = str(tmp_path / "hub" / "models--Qwen--Qwen3-1.7B" / "snapshots" / "abc")
+    assert (
+        describe_run(
+            {"technique": "workbench_sft", "config_path": _config(tmp_path, snapshot, dataset)},
+            tmp_path,
+        ).title
+        == "SFT 微调 · Qwen/Qwen3-1.7B · 数据入口任务 efc5cc"
+    )
+
+    wizard_style = (
+        "/data/r149-counterbalanced-route/splits/fcd98e451ba85fcab820424b56b2bbd9bf4/train.jsonl"
+    )
+    assert (
+        describe_run(
+            {"technique": "workbench_sft", "config_path": _config(tmp_path, local, wizard_style)},
+            tmp_path,
+        ).title
+        == "SFT 微调 · Qwen/Qwen3-1___7B · r149-counterbalanced-route"
+    )

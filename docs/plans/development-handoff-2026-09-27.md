@@ -4754,3 +4754,183 @@ max_length/name_or_path），对偶钉：repo id 不预填、无预检态默认�
 
 未决清单见 R184 条目；R186 候选（分区 caption 堆叠，07_Data_Intake.py:2874/2886/
 2891/3004/3009）已踩点。
+
+## R185 — 预检 → 训练表单继承（2026-12-18）
+
+循环按同一条指令重启（`/loop` 每 2 分钟，「不计成本」未改）。本轮取走收口时设计好的那一手。
+
+**选点**：数据入口按某个最大长度确认过「答案不被截断」，训练台却恒按 512 起步，两页之间
+没有任何一句话提到长度换了。
+
+**实现**：新增 `ui/components/preflight_handoff.py`。`resolve_preflight_handoff` 只读地取当前
+任务（`st.session_state["intake_id"]`）的预检结论，仅 `status == "passed"`、数据版本与长度
+齐备时返回；任务存储读不到时记日志并返回 None，训练台照常渲染。训练表单据此：数据集栏
+未填过时带入训练集路径；最大长度默认值与「高级参数」里的长度控件跟随预检长度，控件带 key，
+同一份预检（任务 + 数据版本 + 长度）下用户手改的值保留，预检长度变化时换一次新值；预检的
+tokenizer 是表单可选底座时选中它。带入发生时表单上方有一句说明，写明两项可修改。
+
+**与设计稿的差异**：设计稿写「模型目录预填 `tokenizer.name_or_path`，仅当是本机现存目录」。
+训练表单的底座是预设下拉，没有自由填写的模型目录，本机目录选不到；所以改为「是可选项才
+选中」，本机目录与陌生标识不改底座。
+
+**业界对照**：本轮检索未找到把预检长度结论带入训练表单的现成设计可直接引用
+（[litetune](https://pypi.org/project/litetune) 的说明里反而写明没有预检）；实现依据的是本仓库
+已有的向导交接（05 → 00 预填数据集）与生成号 key 两个先例。
+
+**验证**：新增 `tests/unit/test_lab_preflight_handoff_ui.py` 10 条（单元 6 + 页面旅程 4，含
+对偶钉：warnings 态不带入、本机目录 tokenizer 不改底座、手改保留与换新），3 次重复全绿；
+渲染训练台的既有测试子集 118 passed；`ruff check .` 干净；mypy 新模块 0 错误。
+全量回归按 2–3 大轮一次的节奏，本轮未跑。
+
+**未决**：Carried: a form-validation error stays until the next submit; the advanced parameter
+expander label, the "Choose options" placeholder and a candidate list mixing embedding and MLX
+models; three labels for the model location; four download buttons stack vertically; growing the
+demo sample beyond two rows; a partition applied from the CLI while a page session shows an
+unticked box leaves it unticked and says so; a value typed into a field whose rerun did not run
+before the user left the page is not kept; the 「当前方案按时间分区切分」 line repeats in-session.
+New this round: the intake page has no button that carries a passed preflight to the training
+form — inheritance depends on the sidebar's current task; the dataset field warns (Streamlit
+log) because the wizard handoff pattern sets both a default and session state; intake train
+files are JSONL and the training form's loader reads them through `load_dataset("json")`,
+which was checked in source but not exercised end to end with a real training run.
+R186 candidate (partition captions stacking) unchanged.
+
+## R186 — 生成后表单留在屏幕上（2026-12-18）
+
+**选点**：R185 遗留清单里「生成后父折叠器收起、无密钥表单被藏起来」。
+
+**现象与原因**：点「生成基础分析并预览」后页面重跑，新分析说明「表单已按它预选字段、
+重新生成会替换它」的那句写在无密钥折叠器里面；折叠器在这次重跑里收起，用户落到一个看
+不出表单去哪了的页面。两个「恢复」按钮此前已用一次性 keep-open 标志解决同一件事，
+生成按钮漏了。
+
+**业界对照**：未另做检索——沿用本页已有的恢复按钮机制，没有引入新设计。
+
+**实现**：`07_Data_Intake.py` 生成成功分支在 `st.rerun()` 前置同一个
+`baseline_keep_open_<session_id>` 标志（1 行 + 注释）。折叠器创建时消费它，只强制展开一次，
+之后开合仍由用户决定。
+
+**验证**：新增 `test_the_generation_render_keeps_the_keyless_expander_open`（先红后绿：
+生成那一帧展开 True，下一帧回 False）；渲染数据入口页的全部测试文件 277 passed；
+`ruff check` / `format --check` 干净。全量回归按节奏仍未跑（R185、R186 两轮累计，下一轮跑）。
+
+**未决**：Carried: a form-validation error stays until the next submit; the advanced parameter
+expander label, the "Choose options" placeholder and a candidate list mixing embedding and MLX
+models; three labels for the model location; four download buttons stack vertically; growing the
+demo sample beyond two rows; a partition applied from the CLI while a page session shows an
+unticked box leaves it unticked and says so; a value typed into a field whose rerun did not run
+before the user left the page is not kept; the 「当前方案按时间分区切分」 line repeats
+in-session. From R185: the intake page has no button carrying a passed preflight to the training
+form; the dataset field's Streamlit default-and-state warning; intake JSONL not exercised through
+a real run. The keep-open flag is now planted at three sites with the same key — a fourth site
+should extract a helper.
+
+## R187 — 数据入口页的训练表单跟随预检；分区下载并排（2026-12-18）
+
+**全量回归**（R186 代码树）：**3894 passed, 3 skipped, 549s**——R185、R186 两轮以此背书。
+
+**选点一**：同一页里，训练前检查默认按 2048 检查，下方「用当前数据微调模型」表单却从
+1024 起步、底座目录空白，与 R185 修的是同一类不一致。
+
+**实现**：`preflight_handoff.py` 新增 `intake_form_inheritance`——从通过的预检取长度，以及
+预检 tokenizer 所在的本机目录（仅当该目录现存；缓存标识只证明 tokenizer 可载，不预填）。
+07 页在停点为 preflight_passed 时把两者作为表单默认值，并在表单上方说明来源与「可修改、
+准备方案时会再检查一次」。无通过的预检时默认值不变（1024、空白）。
+
+**选点二**：训练集 / 验证集 / 独立测试集三个下载按钮纵排，改为 `st.columns(3)` 一行。
+
+**业界对照**：两轮检索只得到通用结论（`st.columns` 是并排组件的标准做法；无 key 表单控件的
+`value` 只在首次创建时生效），没有找到可直接引用的专门设计；做法沿用仓库内已有先例。
+
+**验证**：`test_workbench_training_ui.py` 新增 4 条（本机目录带入、缓存标识只带长度不带目录、
+warnings 态不带入、手改长度保留），`test_lab_preflight_handoff_ui.py` 10 条，合计 40 passed；
+渲染 07 的全部测试文件 277 passed；`ruff check .`、格式检查干净；mypy 新模块 0 错误。
+踩点记录：07 页自建 `IntakeService` 实例，测试里要覆盖任务状态须打在类方法
+`IntakeService.load` 上，而不是夹具实例；覆盖的预检须带齐报告字段（页面同时渲染报告块）。
+
+**未决**：Carried: a form-validation error stays until the next submit; the advanced parameter
+expander label, the "Choose options" placeholder and a candidate list mixing embedding and MLX
+models; three labels for the model location; growing the demo sample beyond two rows; a partition
+applied from the CLI while a page session shows an unticked box leaves it unticked and says so;
+a value typed into a field whose rerun did not run before the user left the page is not kept;
+the 「当前方案按时间分区切分」 line repeats in-session. From R185: the training form's dataset
+field warning; intake JSONL not exercised through a real run. New: the intake training form's
+inherited defaults apply when its widgets are first created — a later preflight at another length
+does not move them (the 00 form does, by key); a source-pinning test for the download row was not
+added, only the render suite.
+
+## R188 — 模型目录只剩一个叫法；测试顺序依赖修复（2026-12-18）
+
+**选点**：遗留清单「模型位置的三种叫法」。数据入口页让用户提供同一件事（底座模型所在目录）时
+用过四个叫法：「本地模型目录」「本地模型路径」「本地候选模型目录」「本地基础模型目录（已准备
+好权重）」。
+
+**实现**：页面上所有底座目录输入统一为「本地基础模型目录」（多行输入保留「每行一个」的后缀；
+Agent 方案区的高级折叠器改为「高级：补充本地基础模型目录与发现详情」，`docs/agent-setup.md`
+同步）；探针输入的「已准备好权重」从标签移到占位说明。tokenizer 输入保留自己的叫法——它是另
+一件事。命令行 `model-list --candidate` 的帮助文案未动（命令行词汇，不在本轮）。
+
+**业界对照**：未检索——术语统一沿用「一事一名」的通用做法，没有可引用的专门设计。
+
+**验证**：新增 `test_base_model_directory_inputs_share_one_name`（源码钉，旧页面上先红）；既有
+测试里按标签取训练表单输入的地方改为同时要求在表单内（探针输入现在同名且在上方）；相关文件
+123 passed；`ruff check .`、格式检查干净。
+
+**顺带发现并修复**：按非字母顺序跑测试时（`test_workbench_training_ui.py` 在前），后面 6 条
+展示态测试失败，报 `training_page.<locals>.TrainingFixture` 不接受 `read_only`——在已提交的
+代码树上同样复现，不是本轮引入。原因：`iterations`、`iteration_execution`、`gguf_evaluation`、
+`training_plans`、`training_recovery` 在首次导入时按名字绑定 `TrainingRunService`；若首次导入
+发生在夹具已替换该类期间，替换后的类就在这些模块里留到会话结束。实验证实：先导入这五个模块
+再跑同一顺序，115 passed。修复：新增 `tests/unit/conftest.py` 在任何测试之前导入它们。
+
+**未决**：Carried: a form-validation error stays until the next submit; the advanced parameter
+expander label, the "Choose options" placeholder and a candidate list mixing embedding and MLX
+models; growing the demo sample beyond two rows; a partition applied from the CLI while a page
+session shows an unticked box leaves it unticked and says so; a value typed into a field whose rerun
+did not run before the user left the page is not kept; the 「当前方案按时间分区切分」 line repeats
+in-session. From R185/R187: the training form's dataset field warning; intake JSONL not exercised
+through a real run; the intake training form's inherited defaults apply only when its widgets are
+first created. New: the conftest guard covers the five modules that bind TrainingRunService by name
+today — a new module doing the same, imported first under a patch, reintroduces the hazard; the
+product-side fix (modules importing the module rather than the class) was not made.
+
+### R189：候选模型列表只列能当微调基座的模型
+
+- **选点**：数据入口「本机已准备的候选模型」把文件完整的模型全部列出。本机实测 11 个目录里，"文件完整"的有 7 个，其中 3 个是嵌入模型（bge-small-zh、MiniLM 系列）、2 个是 MLX 格式（gemma-4-26b-4bit、Qwen4-35B-MLX-4bit），真正的语言模型只有 1 个（Qwen3-1.7B）。非专家用户看到 7 个候选，6 个选了会在后面的方案检查里失败。
+- **业界对照**：本轮搜索服务不可用（两次报 unavailable），未能对照外部设计。沿用 LLaMA-Factory 的思路：模型下拉只列可训练的基座，不把清单直接丢给用户自己分辨。
+- **实现**：
+  - 新增 `src/workbench/model_kinds.py`：`classify_model(directory, config)` 只读 `config.json` 和目录布局（不打开权重文件，守住 discovery 的既有约束），返回 `(kind, kind_reason)`。四种类型：`language_model`（架构以 `ForCausalLM` / `ForConditionalGeneration` 结尾）、`embedding`（有 `modules.json` / `sentence_bert_config.json`，或架构全为 BertModel / XLMRobertaModel）、`mlx`（顶层 `quantization` 是带 `mode` 的字典；transformers 侧的 `quantization_config` 不算）、`unknown`（其余）。
+  - `_inspect` 给每行加 `kind` / `kind_reason`。`status` 的含义不变，仍是"文件是否完整"，两件事分开说。
+  - 07 页面：下拉只列语言模型和未识别类型；嵌入与 MLX 模型移到下拉下方一行说明（按类型计数）加折叠清单，逐个写明不列的原因。高级选项里的明细表加「用途」列。
+  - CLI：未给 `--model-path` 时的默认候选同样跳过这两类；`model-list` 输出带新字段。
+- **顺带发现**：下拉原来的 `format_func` 写法在选中时会抛异常（Streamlit 会把已格式化的选项再传回 `format_func`）。改成选项即标签、提交时映射回目录。原测试只断言了 `len(options)`，没覆盖选中后的值。
+- **验证**：新增 3 个测试（分类器 2 个、页面旅程 1 个，含"未识别类型仍可选中"）。相关 6 个测试文件 132 passed；`ruff check` / `ruff format --check` 通过；`scripts/data_intake.py model-list` 在本机输出 11 行且类型与预期一致。`mypy` 在 `local_models.py` 报 5 个既有的缺注解错误，不在本轮改动行上。全量回归未跑（按 2–3 轮一次的节奏，下一轮跑）。
+- **未决**：GGUF 目录目前归为 `unknown`（本机那份文件不完整，不进候选）。若以后出现完整的 GGUF 目录，需要单独归类。
+
+### R190：训练动态里的运行记录用可读名称做标题
+
+- **选点**：「训练动态」里一条已完成的运行，标题只有 run id（`wb-…` 一串哈希），小字是「技术：workbench_sft | PID」。哪个底座、哪份数据、什么时候跑的，整行都没说（`ui/views/00_Training_Lab.py` 的 `_render_activity`）。
+- **业界对照**：MLflow 实验运行表的默认列是运行名、开始时间、时长、状态；W&B 每次运行同时有不变的 ID 和给人看的显示名。两者都把可读信息放在前面、ID 作为稳定键留在底层。来源是搜索摘要（mlflow.org CLI 文档、mlflow issue #12764、wandb CHANGELOG），未逐句核对原文。
+- **实现**：
+  - `src/tracking/next_steps.py` 新增 `describe_run(info, project_root) -> RunHeading`（`title` / `caption` / `started`）。训练行读运行配置取底座与数据集；评测行以被评测的模型目录命名；配置缺失或读不了时只留能确定的部分，页面在 `title` 为空时退回 run id。
+  - 名称缩短：HF 缓存路径 `…/hub/Qwen/Qwen3-1___7B` 与 `…/models--Qwen--Qwen3-1.7B/snapshots/<sha>` 都显示为 `org/name`；本地文件分片按数据集目录命名；数据入口的 `intake-<id>` 取前 15 个字符，纯摘要目录名截到 8 个字符。
+  - 页面：标题为「训练方式 · 底座 · 数据集」；小字为「技术：… | 开始 MM-DD HH:MM | PID：… | 运行 ID：…」。run id 保留可见，下一步面板与 Chat 页的指引仍按它指路。
+- **中途纠正**：第一版直接显示配置里的原名，实测本机 7 条真实记录的标题仍是一整行缓存路径加 64 位摘要，与改动前相比并没有更可读。按真实数据补了缩短规则后重测。
+- **验证**：新增 4 个纯函数测试、1 个页面旅程测试；两处旧测试钉随标题迁移更新（run id 现在在小字里；评测行的中文名改由标签表给出）。相关 10 个测试文件 79 passed；`ruff check` / `ruff format --check` 通过；`mypy` 对 `next_steps.py` 无报错。本机真实记录读出的标题为 `SFT 微调 · Qwen/Qwen3-1___7B · intake-70695b95` 一类。R189 树的全量回归 3902 passed / 3 skipped / 555s；R190 树的全量回归未跑。
+- **未决**：`intake-70695b95` 仍是任务 ID 而不是业务目标，页面上没有「任务 ID → 目标」的对照；数据入口侧栏若显示任务 ID，两边可以互相对上。`start_time` 为 0 或缺失的记录不显示开始时间。
+
+### R191：训练页的任务编号与数据入口侧栏对得上
+
+- **选点**：R190 后训练页显示 `intake-70695b95`（任务 ID 前 8 位），而数据入口侧栏的任务行是「目标前 35 字 · 任务 ID 前 6 位」。两页同一个任务给出的编号长度不同，肉眼对不上。
+- **查证**：没有改成名里直接带业务目标。本机任务库现有 3 个任务，训练记录里出现的 3 个任务 ID 只有 1 个还在库里（另 2 个来自临时测试库）；且列出全部任务要逐条校验快照，放进 30 秒刷新一次的训练动态里不划算。
+- **实现**：`_dataset_short_name` 对数据入口的数据集返回「数据入口任务 <ID 前 6 位>」，与侧栏行尾的 6 位一致；其余规则不变。
+- **验证**：更新 2 处断言，相关 4 个测试文件 35 passed；`ruff check` / `ruff format --check` 通过。本机真实记录读出 `SFT 微调 · Qwen/Qwen3-1___7B · 数据入口任务 cd0ffd`。全量回归未跑（R190、R191 两棵树都还没跑）。
+- **未决**：两页之间仍靠人眼对编号，没有点击跳转；业务目标只在数据入口侧栏可见。
+
+### R192：任务编号在所有页面统一为 6 位
+
+- **选点**：同一个数据入口任务，侧栏行尾显示 ID 前 6 位，页首显示前 8 位（「… · 任务 a27ef84c」），首页「最近创建」和任务卡也是前 8 位；训练页上一轮改成 6 位。三个地方两种长度。
+- **实现**：新增 `src/workbench/task_ids.py`（`SHORT_TASK_ID = 6`、`short_task_id()`），四处显示统一引用它；训练页的「数据入口任务 …」也改用同一常量。下载文件名 `intake-<8 位>.json` 不动，那是文件名不是显示。
+- **业界对照**：本轮未搜（改动是把已有显示对齐，没有新设计）。
+- **验证**：先改首页测试的断言确认变红，再实现。相关 11 个测试文件 202 passed；`ruff check` / `ruff format --check` 通过。R191 树的全量回归 3907 passed / 3 skipped / 559s；R192 树未跑。
+- **备选未做（需要产品决定）**：演示任务只有 2 条样例、10 条全量，页面上自己的推断写着「答案列不同取值 2 个、唯一率 100%」，首次使用的用户看到的统计没有意义。把演示数据扩到几十条会让整条演示链路的统计可读，但样例 2 条/全量 10 条是文档和 `test_product_journey.py` 明确钉住的口径，属于产品决定，未擅自改动。

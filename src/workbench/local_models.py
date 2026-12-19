@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 
+from src.workbench.model_kinds import classify_model
+
 _MAX_DIRECTORIES = 4096
 _MAX_JSON_BYTES = 8 * 1024 * 1024
 _INDEX_NAMES = ("model.safetensors.index.json", "pytorch_model.bin.index.json")
@@ -143,7 +145,7 @@ def _inspect(directory: Path, source: str) -> dict:
             issues.append(f"{name}: 不是可读取的本地 JSON 配置。")
             return None
 
-    json_object("config.json")
+    config = json_object("config.json")
     json_object("tokenizer_config.json")
     tokenizer_present = [
         name for name in _TOKENIZER_FILES if (path / name).exists() or (path / name).is_symlink()
@@ -204,6 +206,7 @@ def _inspect(directory: Path, source: str) -> dict:
         "weight_bytes": weight_bytes,
         "status": "incomplete" if issues else "available",
         "issues": list(dict.fromkeys(issues)),
+        **dict(zip(("kind", "kind_reason"), classify_model(path, config))),
     }
 
 
@@ -212,7 +215,9 @@ def discover_local_models(roots=None) -> list[dict]:
 
     `available` means local files are complete candidates, not that architecture,
     tokenizer execution, device compatibility or memory requirements were verified.
-    Weight files are only stat'ed; their contents are not loaded or hashed.
+    Weight files are only stat'ed; their contents are not loaded or hashed. ``kind`` /
+    ``kind_reason`` say whether a complete model is a fine-tuning base, from
+    ``config.json`` and the directory layout only.
     """
     if roots is None:
         configured = _default_roots()

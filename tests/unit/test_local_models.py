@@ -142,3 +142,82 @@ def test_zero_length_or_broken_symlink_shard_is_not_available(tmp_path):
     shard.unlink()
     shard.symlink_to(path / "missing")
     assert discover_local_models(path)[0]["status"] == "incomplete"
+
+
+def _typed(path, config, extra=()):
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "config.json").write_text(json.dumps(config))
+    (path / "tokenizer_config.json").write_text("{}")
+    (path / "tokenizer.json").write_text("{}")
+    (path / "model.safetensors").write_bytes(b"fixture-weight")
+    for name in extra:
+        (path / name).write_text("{}")
+    return path
+
+
+def _rows(monkeypatch, tmp_path, configs):
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "empty"))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    monkeypatch.chdir(tmp_path)
+    for key in ("HF_HOME", "HUGGINGFACE_HUB_CACHE", "MODELSCOPE_CACHE"):
+        monkeypatch.delenv(key, raising=False)
+    paths = [
+        _typed(tmp_path / "hub" / f"m{i}", config, extra)
+        for i, (config, extra) in enumerate(configs)
+    ]
+    rows = {row["model_path"]: row for row in discover_local_models()}
+    return {str(path): rows[str(path)] for path in paths}
+
+
+def test_discovery_says_what_each_complete_model_can_be_used_for(tmp_path, monkeypatch):
+    """`available` means the files are complete. It said nothing about what the model
+    is, so an embedding model and MLX-format weights sat in the fine-tuning
+    candidate list next to the language models. The kind comes from config.json and
+    the directory layout only: the weights are still not read."""
+    rows = _rows(
+        monkeypatch,
+        tmp_path,
+        [
+            ({"architectures": ["Qwen3ForCausalLM"]}, ()),
+            ({"architectures": ["Qwen4MoeForConditionalGeneration"]}, ()),
+            ({"architectures": ["BertModel"]}, ("modules.json", "sentence_bert_config.json")),
+            (
+                {
+                    "architectures": ["Gemma4ForConditionalGeneration"],
+                    "quantization": {"bits": 4, "group_size": 64, "mode": "affine"},
+                },
+                (),
+            ),
+            ({"architectures": ["SomethingNew"]}, ()),
+        ],
+    )
+    kinds = [row["kind"] for row in rows.values()]
+    assert kinds == ["language_model", "language_model", "embedding", "mlx", "unknown"]
+    assert [row["status"] for row in rows.values()] == ["available"] * 5, (
+        "the kind is a second fact; file completeness keeps its own meaning"
+    )
+    assert rows[next(iter(rows))]["kind_reason"] is None
+    assert all(row["kind_reason"] for row in list(rows.values())[2:4]), (
+        "a model kept out of the list says why"
+    )
+
+
+def test_bitsandbytes_or_gptq_quantization_is_not_mistaken_for_mlx(tmp_path, monkeypatch):
+    """A transformers-side quantized model stays a language-model candidate: only
+    the top-level MLX `quantization` block with a `mode` marks MLX weights."""
+    rows = _rows(
+        monkeypatch,
+        tmp_path,
+        [
+            (
+                {
+                    "architectures": ["LlamaForCausalLM"],
+                    "quantization_config": {"quant_method": "gptq"},
+                },
+                (),
+            ),
+            ({"architectures": ["LlamaForCausalLM"], "quantization": "not-a-block"}, ()),
+        ],
+    )
+    assert [row["kind"] for row in rows.values()] == ["language_model", "language_model"]

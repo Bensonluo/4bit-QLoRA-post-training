@@ -191,7 +191,8 @@ def test_lab_page_renders_fragment_branch_with_active_run(tmp_path, monkeypatch)
         page = AppTest.from_file(str(PAGE_LAB), default_timeout=30)
         page.run()
         assert not page.exception, [e.message for e in page.exception]
-        assert any("probe-live" in w.value for w in page.markdown), (
+        # R190 起标题是可读名称(此 run 无 config → 「SFT」),run id 在小字里
+        assert any("运行 ID：probe-live" in c.value for c in page.caption), (
             "活跃 run 必须在真页 fragment 应用分支中渲染出来"
         )
         assert any("运行中" in m.value for m in page.metric), (

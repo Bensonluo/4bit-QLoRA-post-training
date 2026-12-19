@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from collections import Counter
 from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,7 +32,9 @@ from src.workbench.intake_service import (
     wilson_lower_bound,
 )
 from src.workbench.iterations import IterationService
+from src.workbench.model_kinds import KIND_LABELS
 from src.workbench.readonly import ReadOnlyWalUnsupported
+from src.workbench.task_ids import short_task_id
 from src.workbench.training_guidance import (
     LR_TIER_DISCLAIMER,
     SFT_PROTOCOL_LABELS,
@@ -40,6 +43,7 @@ from src.workbench.training_guidance import (
 )
 from src.workbench.training_runs import TrainingRunService
 from ui.components.agent_settings import render_agent_settings
+from ui.components.preflight_handoff import intake_form_inheritance
 from ui.components.task_state import preparation_progress
 from ui.config import PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit, action_upload
@@ -948,7 +952,7 @@ def show_training_recommendations() -> None:
     plans = TrainingPlanService(plan_root, training_root, **read_only_options)
     st.write("**让 Agent 推荐训练方案**")
     st.caption(
-        "提供一个或多个已准备好的本地模型目录。Agent 将结合业务目标、真实数据统计、模型信息和本机条件，实际检查 tokenizer 后给出建议。不会自动下载模型或启动训练。"
+        "提供一个或多个已准备好的本地基础模型目录。Agent 将结合业务目标、真实数据统计、模型信息和本机条件，实际检查 tokenizer 后给出建议。不会自动下载模型或启动训练。"
     )
     try:
         discovered = discover_local_models()
@@ -956,11 +960,18 @@ def show_training_recommendations() -> None:
         discovered = []
         st.warning(f"无法检查本地模型目录：{exc}；可以在高级选项提供已准备好的目录。")
     available = {item["model_path"]: item for item in discovered if item["status"] == "available"}
+    set_aside = {path: item for path, item in available.items() if item.get("kind_reason")}
+    # The option is shown as its label and comes back as that label, so the
+    # label maps back to the directory when the plan is requested.
+    paths_by_label = {
+        f"{item['name']} · {item['model_path']}": item["model_path"]
+        for item in available.values()
+        if item.get("kind_reason") is None
+    }
     selected_models = st.multiselect(
         "本机已准备的候选模型",
-        list(available),
+        list(paths_by_label),
         default=[],
-        format_func=lambda path: f"{available[path]['name']} · {path}",
         key=f"plan_discovered_{session.session_id}",
     )
     if not available:
@@ -969,9 +980,20 @@ def show_training_recommendations() -> None:
         st.caption(
             "文件完整只表示可以进一步检查；模型是否兼容、训练长度和机器是否适合，仍由方案检查判断。"
         )
-    with st.expander("高级：补充本地模型路径与发现详情"):
+    if set_aside:
+        kinds = Counter(
+            KIND_LABELS.get(item.get("kind"), "未识别类型") for item in set_aside.values()
+        )
+        st.caption(
+            f"另有 {len(set_aside)} 个文件完整的模型不列为候选"
+            f"（{'、'.join(f'{kind} {count}' for kind, count in kinds.items())}）："
+        )
+        with st.expander("查看不列为候选的模型及原因"):
+            for item in set_aside.values():
+                st.write(f"- {item['name']} · {item['model_path']}：{item['kind_reason']}")
+    with st.expander("高级：补充本地基础模型目录与发现详情"):
         candidates = st.text_area(
-            "本地候选模型目录（每行一个）",
+            "本地基础模型目录（每行一个）",
             placeholder="/path/to/local-model",
             key=f"plan_models_{session.session_id}",
         )
@@ -982,6 +1004,7 @@ def show_training_recommendations() -> None:
                         "模型": item["name"],
                         "目录": item["model_path"],
                         "状态": "文件完整" if item["status"] == "available" else "文件不完整",
+                        "用途": KIND_LABELS.get(item.get("kind"), KIND_LABELS["unknown"]),
                         "问题": "；".join(item.get("issues", [])),
                     }
                     for item in discovered
@@ -1004,7 +1027,7 @@ def show_training_recommendations() -> None:
         model_paths = list(
             dict.fromkeys(
                 [
-                    *selected_models,
+                    *(paths_by_label[label] for label in selected_models),
                     *(line.strip() for line in candidates.splitlines() if line.strip()),
                 ]
             )
@@ -1531,7 +1554,7 @@ with st.sidebar:
             f"有 {corrupt_sessions} 个任务的数据快照损坏，已从列表跳过；其余任务和"
             "新建任务不受影响；请检查相关任务存储。"
         )
-    labels = {s.session_id: f"{s.goal[:35]} · {s.session_id[:6]}" for s in sessions}
+    labels = {s.session_id: f"{s.goal[:35]} · {short_task_id(s.session_id)}" for s in sessions}
     if DISPLAY_ONLY and not st.session_state.get("ts_display_intake_initialized"):
         if sessions and "intake_id" not in st.session_state:
             st.session_state["intake_id"] = sessions[0].session_id
@@ -1738,7 +1761,7 @@ st.caption("业务任务 / 目标与数据")
 st.title(session.goal)
 scope = "样例" if session.source.scope == "sample" else "全量资料"
 st.caption(
-    f"{session.source.name} · {len(session.source.rows)} 条{scope} · 任务 {session.session_id[:8]}"
+    f"{session.source.name} · {len(session.source.rows)} 条{scope} · 任务 {short_task_id(session.session_id)}"
 )
 preparation_progress(session)
 source_notes = any(
@@ -3071,6 +3094,10 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                             ),
                             model="baseline-deterministic",
                         )
+                        # The render after a generation keeps the keyless expander open
+                        # (one render, like the two restore buttons): its caption says
+                        # what the form now shows and that a regeneration replaces it.
+                        st.session_state[f"baseline_keep_open_{session.session_id}"] = True
                         st.rerun()
                     except (ValueError, RuntimeError, OSError) as exc:
                         st.error(str(exc))
@@ -3652,9 +3679,10 @@ if dataset is not None:
                 "显著低于基线通常意味着提示格式或任务定义需要先核查。会实际加载本地模型。"
             )
             probe_model = st.text_input(
-                "本地基础模型目录（已准备好权重）",
+                "本地基础模型目录",
                 key=f"probe_model_{session.session_id}",
                 disabled=DISPLAY_ONLY,
+                placeholder="包含已准备好权重和 tokenizer 的目录；探针会实际加载它",
             )
             if action_button(
                 "运行可学性探针",
@@ -3740,17 +3768,25 @@ if dataset is not None:
         file_name=f"{dataset.name}-data-config.json",
         mime="application/json",
     )
-    for split, label in (("train", "训练集"), ("validation", "验证集"), ("test", "独立测试集")):
+    # 三个分区并排一行：四个按钮纵排占掉一屏的一列高度。
+    split_columns = st.columns(3)
+    for column, (split, label) in zip(
+        split_columns,
+        (("train", "训练集"), ("validation", "验证集"), ("test", "独立测试集")),
+        strict=True,
+    ):
         artifact_path = Path(dataset.paths[split])
-        if artifact_path.is_file():
-            st.download_button(
-                f"下载{label}",
-                artifact_path.read_bytes(),
-                file_name=f"{dataset.name}-{split}.jsonl",
-                mime="application/x-ndjson",
-            )
-        else:
-            st.warning(f"{label}文件当前不可读取：{artifact_path}")
+        with column:
+            if artifact_path.is_file():
+                st.download_button(
+                    f"下载{label}",
+                    artifact_path.read_bytes(),
+                    file_name=f"{dataset.name}-{split}.jsonl",
+                    mime="application/x-ndjson",
+                    width="stretch",
+                )
+            else:
+                st.warning(f"{label}文件当前不可读取：{artifact_path}")
     st.caption(
         "训练时同时使用配置中的训练与验证文件，独立测试集留待最终评测。数据配置应放入完整训练配置的 data 部分。"
     )
@@ -3828,14 +3864,33 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                 help=f"按训练集条数填入建议起步值 {suggested_lr:.7f}；填入后仍可手改。",
             ):
                 st.session_state[lr_key] = suggested_lr
+            # 表单默认值跟随上方通过的训练前检查（R187）：预检按某个长度确认过答案
+            # 不被截断，表单此前恒从 1024 起步、底座目录空白，两处对不上。
+            inherited_length, inherited_directory = intake_form_inheritance(
+                session.training_preflight if next_action(session) == "preflight_passed" else None
+            )
+            if inherited_length is not None:
+                st.caption(
+                    f"已带入上方通过的训练前检查：最大长度 **{inherited_length} tokens**"
+                    + (
+                        f"，底座目录取自预检读取的 `{inherited_directory}`。"
+                        if inherited_directory
+                        else "；预检用的是缓存标识，底座目录请填写本机模型目录。"
+                    )
+                    + "两项都可以修改；准备方案时会按填写的值再检查一次。"
+                )
             with st.form(f"prepare_training_{session.session_id}"):
                 training_model_path = st.text_input(
                     "本地基础模型目录",
+                    value=inherited_directory or "",
                     placeholder="包含基础模型权重、配置和 tokenizer 的目录",
                     disabled=DISPLAY_ONLY,
                 )
                 training_length = st.number_input(
-                    "本轮训练最大 token 长度", min_value=1, value=1024, step=1
+                    "本轮训练最大 token 长度",
+                    min_value=1,
+                    value=inherited_length or 1024,
+                    step=1,
                 )
                 training_epochs = st.number_input("训练轮数", min_value=1, value=1, step=1)
                 training_supervision = st.selectbox(

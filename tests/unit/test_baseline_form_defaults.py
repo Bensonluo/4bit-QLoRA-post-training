@@ -1575,3 +1575,29 @@ def test_the_demo_task_walks_the_time_partition_with_real_time_columns(data_page
     )
     inputs = [field.column for field in recipe.inputs]
     assert inputs == ["客户描述"], "time columns are partition machinery, not model inputs"
+
+
+def test_the_generation_render_keeps_the_keyless_expander_open(data_page):
+    """「生成」 reruns the page with the new analysis. The caption that says what the
+    form now shows — the applied selection, and that a regeneration replaces it —
+    lives inside the keyless expander: folded away, the click lands on a page that
+    gives no sign of where the form went. The render after a generation keeps it
+    open, one render only, like the two restore buttons."""
+    service, _, page = data_page
+    session = service.create(DEMO_GOAL, "工单.csv", REAL)
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    _select(page, "答案列").select("类别").run()
+    assert not page.exception
+
+    def keyless():
+        return next(e for e in page.expander if e.label == KEYLESS_EXPANDER_LABEL)
+
+    _apply(page).click().run()
+    assert not page.exception
+    assert service.load(session.session_id).analysis is not None
+    assert keyless().proto.expanded is True, "the generation render keeps the form on screen"
+    page.run()
+    assert not page.exception
+    assert keyless().proto.expanded is False, "the forced open lasts one render only"
