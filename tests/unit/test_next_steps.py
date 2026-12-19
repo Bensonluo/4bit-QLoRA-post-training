@@ -239,14 +239,14 @@ def test_run_heading_shortens_a_hub_cache_path_and_a_workbench_split(tmp_path):
     heading = describe_run(
         {"technique": "workbench_sft", "config_path": _config(tmp_path, local, dataset)}, tmp_path
     )
-    assert heading.title == "SFT 微调 · Qwen/Qwen3-1___7B · 数据入口任务 efc5cc"
+    assert heading.title == "SFT 微调 · Qwen/Qwen3-1___7B · 目标与数据任务 efc5cc"
     snapshot = str(tmp_path / "hub" / "models--Qwen--Qwen3-1.7B" / "snapshots" / "abc")
     assert (
         describe_run(
             {"technique": "workbench_sft", "config_path": _config(tmp_path, snapshot, dataset)},
             tmp_path,
         ).title
-        == "SFT 微调 · Qwen/Qwen3-1.7B · 数据入口任务 efc5cc"
+        == "SFT 微调 · Qwen/Qwen3-1.7B · 目标与数据任务 efc5cc"
     )
 
     wizard_style = (

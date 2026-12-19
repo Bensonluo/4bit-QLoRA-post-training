@@ -175,6 +175,8 @@ def test_wizard_handoff_send_side_wired():
     assert 'st.session_state["dataset_input"] = str(train_path)' in source
     assert 'st.session_state["wizard_handoff"]' in source
     assert 'st.switch_page("views/00_Training_Lab.py")' in source
+    # 按钮名用导航里的页面名(R205):「Training Lab」只出现在英文注释里
+    assert 'st.button("🏋️ 送去训练实验室训练"' in source
 
 
 def test_wizard_handoff_receive_side_wired():

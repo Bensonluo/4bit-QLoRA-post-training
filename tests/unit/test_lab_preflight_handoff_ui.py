@@ -130,7 +130,7 @@ def test_form_inherits_preflight_values(monkeypatch):
     assert dataset.value == "/data/drugs-v3-train.jsonl"
     base = next(s for s in app.selectbox if s.label == "底座模型")
     assert base.value == "Qwen/Qwen3-1.7B"
-    assert any("已带入数据入口" in c.value and "2048" in c.value for c in app.caption)
+    assert any("已带入「目标与数据」页" in c.value and "2048" in c.value for c in app.caption)
     _open_advanced(app)
     assert _length_box(app).value == 2048
 
@@ -141,7 +141,7 @@ def test_form_keeps_defaults_without_a_passed_preflight(monkeypatch):
 
     base = next(s for s in app.selectbox if s.label == "底座模型")
     assert base.value in MODEL_OPTIONS
-    assert not any("已带入数据入口" in c.value for c in app.caption)
+    assert not any("已带入「目标与数据」页" in c.value for c in app.caption)
     _open_advanced(app)
     assert _length_box(app).value == 512
 

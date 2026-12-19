@@ -11,7 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import streamlit as st
 
+from src.data.sft_protocol import ANSWER_PROTOCOL, LEGACY_PROTOCOL, render_alpaca_instruction_prompt
 from src.inference.discovery import ChatModelOption, discover_chat_models
+from src.inference.prompt_suggestions import Suggestion
 from ui.components.shell import display_navigation
 from ui.config import PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_chat_input
@@ -33,6 +35,20 @@ st.caption(
 CUSTOM = "⌨️ 自定义（HF 名 / 本地底座路径）"
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _protocol_cached(model_path: Path, project_root: Path) -> str | None:
+    from src.inference.prompt_suggestions import training_protocol_for
+
+    return training_protocol_for(model_path, project_root)
+
+
+@st.cache_data(ttl=300, show_spinner=False)
+def _suggest_cached(model_path: Path, project_root: Path) -> tuple[list[Suggestion], str]:
+    from src.inference.prompt_suggestions import suggest_prompts
+
+    return suggest_prompts(model_path, project_root)
+
+
 @st.cache_resource(show_spinner="加载模型中（首次可能要下轈权重）…")
 def _cached_load(base: str, adapter: str | None) -> tuple[Any, Any]:
     from src.inference.chat_engine import load_chat_model
@@ -45,11 +61,15 @@ def _cached_load(base: str, adapter: str | None) -> tuple[Any, Any]:
 options = discover_chat_models(PROJECT_ROOT)
 labels = [o.label for o in options] + [CUSTOM]
 
+# 训练页「下一步」按钮带来的路径:按路径预选;对不上(产物已删/不在前 30 项)静默回落默认
+_request = st.session_state.pop("chat_request", None)
+_wanted = next((i for i, o in enumerate(options) if _request and str(o.path) == _request), None)
+
 with st.sidebar:
     choice = st.selectbox(
         "模型",
         labels,
-        index=0 if options else len(labels) - 1,
+        index=_wanted if _wanted is not None else (0 if options else len(labels) - 1),
         help="列表来自本机 outputs/ 扫描：🔧 = LoRA adapter（自动读底座名），📦 = 已合并模型",
     )
     opt: ChatModelOption | None = (
@@ -81,28 +101,49 @@ with st.sidebar:
             base_model = str(opt.path)
 
     system_prompt = st.text_area(
-        "System prompt",
+        "任务说明（System prompt）",
         value="",
-        help="留空 = 不加。实体匹配/名称归一化任务（如供应商名归一化）把任务提示词贴这里",
+        help="写给模型的前置要求，每次对话都会带上；留空 = 不加。"
+        "例：名称归一化任务（如供应商名归一化）把「只输出标准名」这类要求写在这里",
     )
     p1, p2 = st.columns(2)
     with p1:
         max_new_tokens = st.slider("最大生成 token 数", 16, 1024, 256, 16)
     with p2:
         temperature = st.slider("采样温度", 0.0, 1.5, 0.7, 0.05)
-    thinking = st.checkbox("思考模式（Qwen3）", value=False, help="开启后允许模型先推理再作答")
+    # 加载后才知道模型按哪种格式训练;占位避免首屏报错
+    _single_turn = st.session_state.get("chat_single_turn", False)
+    thinking = st.checkbox(
+        "思考模式（Qwen3）",
+        value=False,
+        help="开启后允许模型先推理再作答"
+        if not _single_turn
+        else "这个模型按单轮指令格式训练，没有思考模式。",
+        disabled=_single_turn,
+    )
 
-    if action_button("⚡ 加载模型", type="primary", use_container_width=True):
+    # 从训练页「去模型试用」进来的:模型已预选,直接加载,不用再点一次按钮
+    # 交接进来且已加载的就是它 → 不重置正在进行的对话;换了别的模型 → 加载后告知换过
+    _previous = (st.session_state.get("chat_base"), st.session_state.get("chat_adapter"))
+    _target = (base_model.strip(), adapter_path)
+    _clicked = action_button("⚡ 加载模型", type="primary", use_container_width=True)
+    _wants_load = _clicked or (
+        _wanted is not None and bool(base_model.strip()) and _previous != _target
+    )
+    if _wants_load:
         if not base_model.strip():
             st.error(
                 "底座模型为空：adapter 的 adapter_config.json 里没有底座名，请在「底座覆盖」里补一个。"
             )
         else:
             try:
-                _cached_load(base_model.strip(), adapter_path)
-                st.session_state["chat_base"] = base_model.strip()
-                st.session_state["chat_adapter"] = adapter_path
+                _cached_load(*_target)
+                st.session_state["chat_base"] = _target[0]
+                st.session_state["chat_adapter"] = _target[1]
                 st.session_state["chat_messages"] = []
+                st.session_state["chat_switched_from"] = (
+                    " + ".join(str(x) for x in _previous if x) or None
+                )
                 st.rerun()
             except Exception as exc:
                 st.error(f"加载失败：{exc or exc!r}")  # 空消息异常也要给出类型
@@ -146,6 +187,17 @@ with unload_col:
         st.cache_resource.clear()
         st.rerun()
 st.caption(f"已加载：{where}")
+_protocol = _protocol_cached(Path(loaded_adapter or loaded_base), PROJECT_ROOT)
+_single_turn = _protocol in (LEGACY_PROTOCOL, ANSWER_PROTOCOL)
+st.session_state["chat_single_turn"] = _single_turn
+if _single_turn:
+    st.caption(
+        "这个模型按「指令 → 答案」的单轮格式训练，这里发的格式与训练时逐字一致："
+        "每条消息独立作答，不带前文。"
+    )
+_switched_from = st.session_state.pop("chat_switched_from", None)
+if _switched_from:
+    st.info(f"已换过模型：从 `{_switched_from}` 换到现在这个，之前的对话已清空。")
 
 model, tokenizer = _cached_load(loaded_base, loaded_adapter)
 
@@ -158,7 +210,24 @@ for msg in st.session_state["chat_messages"]:
         if msg.get("elapsed"):
             st.caption(f"{msg['elapsed']:.1f}s")
 
-prompt = action_chat_input("输入消息，Enter 发送…")
+if not st.session_state["chat_messages"]:
+    # 起步问题(R204):这个模型训练时见过的输入,点一条直接发送。
+    suggestions, source = _suggest_cached(Path(loaded_adapter or loaded_base), PROJECT_ROOT)
+    if suggestions:
+        st.caption(
+            f"不知道问什么？下面是这个模型训练时见过的输入（来自它的训练集 `{source}`），"
+            "点一条直接发送。注意：原题答得好是应该的，真实水平以「评测证据」页为准。"
+        )
+        for i, text in enumerate(suggestions):
+            if st.button(text.label, key=f"chat_suggest_{i}", width="stretch"):
+                st.session_state["chat_prompt"] = text.text
+                st.session_state["chat_prompt_row"] = {
+                    "instruction": text.instruction or text.text,
+                    "input": text.input,
+                }
+                st.rerun()
+
+prompt = action_chat_input("输入消息，Enter 发送…") or st.session_state.pop("chat_prompt", None)
 if prompt:
     st.session_state["chat_messages"].append({"role": "user", "content": prompt})
 
@@ -169,6 +238,17 @@ if prompt:
         history = [{"role": "system", "content": system_prompt.strip()}] + history
 
     from src.inference.chat_engine import stream_reply
+
+    # 按单轮指令格式训练的模型:发训练时的原格式,不套对话模板、不带前文
+    _extra: dict[str, Any] = {}
+    if _single_turn:
+        row = st.session_state.pop("chat_prompt_row", None) or {"instruction": prompt}
+        rendered = render_alpaca_instruction_prompt({**row, "output": ""})
+        if system_prompt.strip():
+            rendered = f"{system_prompt.strip()}\n\n{rendered}"
+        _extra["prompt_text"] = rendered
+    else:
+        st.session_state.pop("chat_prompt_row", None)
 
     # 流式渲染：st.write_stream 逐块打字机输出，返回值 = 完整回复文本
     # （Streamlit 官方 chat 接法；后台线程 + TextIteratorStreamer 见 chat_engine）
@@ -185,6 +265,7 @@ if prompt:
                     max_new_tokens=max_new_tokens,
                     temperature=temperature,
                     enable_thinking=thinking,
+                    **_extra,
                 )
             )
     except Exception as exc:

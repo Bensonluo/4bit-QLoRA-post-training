@@ -93,7 +93,10 @@ def _render_next_steps(run_id: str, info: dict) -> None:
     with st.expander("🧭 下一步"):
         if arts.has_adapter and arts.output_dir is not None:
             st.success(f"Adapter 就绪：`{arts.output_dir}`")
-            st.markdown(f"想先直观感受效果？到 **💬 Chat** 页选 `{arts.output_dir}` 直接对话。")
+            st.markdown("想先直观感受效果？直接带着这个模型去对话：")
+            if st.button("💬 去模型试用", key=f"chat_{run_id}", disabled=DISPLAY_ONLY):
+                st.session_state["chat_request"] = str(arts.output_dir)
+                st.switch_page("views/06_Chat.py")
             # 页内评测（R120 通用评测闭环）：Data Wizard 备好 test 集时，用
             # 用户自己领域的数据评（scripts/eval_entity_match.py → 落盘
             # domains/entity_matching/data/results/ → 点亮 02/03 两页）；
@@ -108,7 +111,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                 if _eval_status == "running":
                     st.info(
                         "⏳ 评测运行中（后台，用你自己的 test 集）——本页每 30 秒"
-                        "自动刷新；完成后到「评测结果」「模型对比」页查看"
+                        "自动刷新；完成后到「评测证据」「模型对照」页查看"
                         "（域=实体匹配（通用））。"
                     )
                     _eval_logs = _eval_runner.read_recent_logs(_eval_rid, tail=15)
@@ -117,7 +120,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                             st.code(_eval_logs, language="log")
                 elif _eval_status == "finished":
                     st.success(
-                        "✅ 评测完成——到「评测结果」「模型对比」页查看"
+                        "✅ 评测完成——到「评测证据」「模型对照」页查看"
                         "（域=实体匹配（通用），两页自动取最新结果，无需导入）。"
                     )
                 else:
@@ -131,7 +134,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                         st.caption(
                             "后台加载 adapter，在你的 test.json 上逐条生成并判分"
                             "（与训练同款输入格式，任意领域通用）；完成后"
-                            "「评测结果」「模型对比」两页自动可看。"
+                            "「评测证据」「模型对照」两页自动可看。"
                             "Apple Silicon 约需数分钟。"
                         )
                     if action_button(
@@ -159,7 +162,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                 if _eval_status == "running":
                     st.info(
                         "⏳ 评测运行中（后台）——本页每 30 秒自动刷新；"
-                        "完成后到「评测结果」「模型对比」页查看。"
+                        "完成后到「评测证据」「模型对照」页查看。"
                     )
                     _eval_logs = _eval_runner.read_recent_logs(_eval_rid, tail=15)
                     if _eval_logs:
@@ -167,7 +170,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                             st.code(_eval_logs, language="log")
                 elif _eval_status == "finished":
                     st.success(
-                        "✅ 评测完成——到「评测结果」「模型对比」页查看"
+                        "✅ 评测完成——到「评测证据」「模型对照」页查看"
                         "（两页自动取最新结果，无需导入）。"
                     )
                 else:
@@ -175,7 +178,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                         st.error(
                             "评测失败（退出码非 0）——日志见「训练动态」里的 eval 行"
                             "（最近 15 行，完整文件在 outputs/logs/）；"
-                            "若「评测结果」页已有新结果，以页面为准"
+                            "若「评测证据」页已有新结果，以页面为准"
                             "（结果先落盘、收尾后置）。"
                         )
                     else:
@@ -184,7 +187,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                             "后台用内置**实体匹配案例**（药品名归一化）的自带测试集评测 adapter："
                             "基线全量 3,136 条 + 你的模型采样 500 条"
                             "（**与你本次训练使用的数据无关**）；"
-                            "完成后「评测结果」「模型对比」两页自动可看。"
+                            "完成后「评测证据」「模型对照」两页自动可看。"
                             "Apple Silicon 约需数分钟到数十分钟。"
                         )
                     if action_button("⚡ 生成评测文件", key=f"eval_btn_{run_id}", type="primary"):
@@ -197,7 +200,7 @@ def _render_next_steps(run_id: str, info: dict) -> None:
             if arts.registered_name:
                 st.info(
                     f"已配置自动注册为 `{arts.registered_name}`（Staging）——"
-                    f"到 **Registry** 页查看版本、设置 champion/challenger 别名。"
+                    f"到「模型与版本」页查看版本、设置 champion/challenger 别名。"
                 )
             else:
                 merged_dir = f"outputs/merged/{run_id}"
@@ -207,9 +210,14 @@ def _render_next_steps(run_id: str, info: dict) -> None:
 
                 if looks_merged(merged_path):
                     st.success(
-                        f"已合并：`{merged_dir}` —— 到 **💬 Chat** 页选 📦 `{run_id}` 直接对话，"
+                        f"已合并：`{merged_dir}` —— 到「模型试用」页选 📦 `{run_id}` 直接对话，"
                         f"或用下方命令注册进 Registry。"
                     )
+                    if st.button(
+                        "💬 去模型试用", key=f"chat_{run_id}_merged", disabled=DISPLAY_ONLY
+                    ):
+                        st.session_state["chat_request"] = str(merged_path.resolve())
+                        st.switch_page("views/06_Chat.py")
                 else:
                     base_override = st.text_input(
                         "底座路径覆盖（可选；adapter_config 记录的底座不在本机时填本地目录或 HF 名）",
@@ -346,7 +354,7 @@ with tab_configure:
             dataset_applied = True
         apply_handoff_length(preflight_handoff, st.session_state, writable=not DISPLAY_ONLY)
         st.caption(
-            f"已带入数据入口里通过预检的结论：最大长度 **{preflight_handoff.max_length} tokens**"
+            f"已带入「目标与数据」页里通过预检的结论：最大长度 **{preflight_handoff.max_length} tokens**"
             + (f"，数据集 `{preflight_handoff.dataset_path}`。" if dataset_applied else "。")
             + "两项都可以在表单里修改（长度在「高级参数」中）。"
         )
@@ -414,9 +422,9 @@ with tab_configure:
         # 实）。表单内禁普通按钮，路牌置于表单开始前。
         with st.container(horizontal=True, vertical_alignment="center", gap="small"):
             st.caption(
-                "数据还没准备好？原始表格用数据向导（Data Wizard）；业务目标从数据入口开始。"
+                "数据还没准备好？原始表格用数据向导（Data Wizard）；业务目标从「目标与数据」页开始。"
             )
-            if st.button("🚪 去数据入口", type="tertiary"):
+            if st.button("🚪 去目标与数据", type="tertiary"):
                 st.switch_page("views/07_Data_Intake.py")
         with st.form("training_config"):
             st.subheader("模型与数据")
@@ -520,7 +528,7 @@ with tab_configure:
                     registry_name = st.text_input(
                         "Registry 模型名",
                         value=f"{model_name.split('/')[-1]}-QLoRA",
-                        help="同名注册追加新版本，之后可在 Registry 页用 champion/challenger 别名管理",
+                        help="同名注册追加新版本，之后可在「模型与版本」页用 champion/challenger 别名管理",
                     )
                     merge_before_register = st.checkbox(
                         "注册前合并进底座",

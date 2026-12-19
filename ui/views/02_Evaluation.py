@@ -25,8 +25,8 @@ from ui.runtime import DISPLAY_ONLY, action_button
 
 logger = logging.getLogger("qlora")
 
-st.set_page_config(page_title="评测结果", page_icon="🎯", layout="wide")
-st.title("🎯 评测结果")
+st.set_page_config(page_title="评测证据", page_icon="🎯", layout="wide")
+st.title("🎯 评测证据")
 st.caption("查看评测指标、分组差异与错误样本；业务验收在对应任务中完成。")
 
 if render_archive_source(key="evaluation-history", local_label="本地领域评测"):

@@ -109,7 +109,7 @@ def test_eval_button_honest_state_copy():
         "评测四态分支(running/finished/failed/idle)必须在场"
     )
     # 成功态:两页点名 + 无需导入
-    assert "评测完成——到「评测结果」「模型对比」页查看" in source
+    assert "评测完成——到「评测证据」「模型对照」页查看" in source
     assert "无需导入" in source
     # 失败态:以页面为准(report.py 后写洞兜底)+ 重试按钮同 key 回场
     assert "以页面为准" in source

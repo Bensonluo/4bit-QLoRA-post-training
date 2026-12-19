@@ -520,11 +520,13 @@ def test_low_baseline_triage_truncation_first_and_degrade_for_old_records():
     """截断优先提示先加长度重测;旧记录缺 label_vocabulary 时如实降级不报错。"""
     from src.workbench.learnability_probe import low_baseline_triage_lines
 
-    # 有截断:被截断的输出已按不匹配计,先加大 max_new_tokens 重测再谈方向
+    # 有截断:被截断的输出已按不匹配计,先加大生成长度上限（max_new_tokens）重测再谈方向
     lines = low_baseline_triage_lines(
         _triage_result(["", "no"], vocabulary=["yes", "no"], truncated=[True, False])
     )
-    assert any("条生成被截断" in line and "加大 max_new_tokens" in line for line in lines)
+    assert any(
+        "条生成被截断" in line and "加大生成长度上限（max_new_tokens" in line for line in lines
+    )
     # 全部截断:只有截断行 + 对号处理,不对没写完的输出编造方向
     lines = low_baseline_triage_lines(
         _triage_result(["", ""], vocabulary=["yes", "no"], truncated=[True, True])

@@ -234,6 +234,32 @@ class TestStreamReply:
         text = generate_reply(model, _FakeTokenizer(), [{"role": "user", "content": "hi"}])
         assert text == "你好，世界"
 
+    def test_prompt_text_bypasses_the_chat_template(self, monkeypatch) -> None:
+        """按「指令→答案」格式训练的模型:调用方给出原样的 prompt 文本,
+        引擎直接 tokenize,不再套对话模板(否则输入格式与训练时不一致)。"""
+        self._patch_heavy(monkeypatch)
+        seen: list[str] = []
+
+        class _Tok(_FakeTokenizer):
+            def apply_chat_template(self, messages, **kwargs):  # pragma: no cover
+                raise AssertionError("给了 prompt_text 就不该再套对话模板")
+
+            def __call__(self, text, **kwargs):
+                seen.append(text)
+                return {"input_ids": _FakeTensor(5), "attention_mask": _FakeTensor(5)}
+
+        model = _FakeModel(chunks=["ok"])
+        out = list(
+            stream_reply(
+                model,
+                _Tok(),
+                [{"role": "user", "content": "占位"}],
+                prompt_text="### Instruction:\n问\n\n### Response:\n",
+            )
+        )
+        assert out == ["ok"]
+        assert seen == ["### Instruction:\n问\n\n### Response:\n"]
+
     def test_thread_death_raises_runtime_error_with_cause(self, monkeypatch) -> None:
         """生成线程异常死掉时队列收不到停止信号——靠 timeout 打破并带出原因。"""
         self._patch_heavy(monkeypatch)

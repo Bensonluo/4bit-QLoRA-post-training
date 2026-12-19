@@ -18,8 +18,8 @@ from ui.runtime import DISPLAY_ONLY, action_button
 if TYPE_CHECKING:
     from src.tracking.mlflow_tracker import MLflowTracker, _NoOpTracker
 
-st.set_page_config(page_title="模型注册表", page_icon="🏛️", layout="wide")
-st.title("🏛️ 模型注册表")
+st.set_page_config(page_title="模型与版本", page_icon="🏛️", layout="wide")
+st.title("🏛️ 模型与版本")
 
 source = st.segmented_control(
     "记录来源",
@@ -106,7 +106,7 @@ if versions_df.empty:
         display_navigation("展示环境尚未登记模型权重，可浏览已有的业务任务与历史训练记录。")
         st.stop()
     st.info(
-        "暂无已注册的模型。最省事的路：去训练实验室，在配置页展开「高级参数」→"
+        "暂无已注册的模型。最省事的路：去「训练实验室」页，在配置页展开「高级参数」→"
         "「模型注册表」区勾选「训练后自动注册」，训练完成后模型会自动登记到这里。"
         "已训练好的模型也可用命令手动登记：`python scripts/registry_cli.py register`。"
     )

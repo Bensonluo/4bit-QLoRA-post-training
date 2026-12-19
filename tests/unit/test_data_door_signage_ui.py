@@ -15,7 +15,7 @@ pytest.importorskip("streamlit")
 
 UI = Path(__file__).resolve().parents[2] / "ui"
 INTAKE_TITLE = "先说业务目标，再看数据"  # 07 页 st.title 原文（07_Data_Intake.py:40）
-DOOR_BUTTON = "🚪 去数据入口"
+DOOR_BUTTON = "🚪 去目标与数据"
 
 
 def _nav_and_run(page_path: str):
@@ -35,7 +35,7 @@ def test_training_lab_signposts_guided_intake():
     page = _nav_and_run("views/00_Training_Lab.py")
     captions = " ".join(c.value for c in page.caption)
     assert "数据还没准备好" in captions, "路牌必须回应「表单里数据集从哪来」的即时困惑"
-    assert "数据入口" in captions and "Data Wizard" in captions
+    assert "目标与数据" in captions and "Data Wizard" in captions
     button = next(b for b in page.button if b.label == DOOR_BUTTON)
     assert not button.disabled
     button.click().run()
@@ -48,7 +48,7 @@ def test_wizard_signposts_guided_intake():
     page = _nav_and_run("views/05_Data_Wizard.py")
     captions = " ".join(c.value for c in page.caption)
     assert "你找对了" in captions, "路牌必须先确认用户没走错门（有表直转就是本页）"
-    assert "数据入口" in captions
+    assert "目标与数据" in captions
     button = next(b for b in page.button if b.label == DOOR_BUTTON)
     assert not button.disabled
     button.click().run()

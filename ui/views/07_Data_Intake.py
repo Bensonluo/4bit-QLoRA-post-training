@@ -386,7 +386,8 @@ def render_probe_result(result: dict, *, source_hints: dict[str, str] | None = N
                 {
                     "行ID": item.get("row_id", ""),
                     "生成问题": item.get("error")
-                    or "触及生成长度上限，请核对 max_new_tokens 后重测。",
+                    or "触及生成长度上限，请调大「每题最大生成 token 数」"
+                    "（max_new_tokens）后重测。",
                 }
                 for item in runtime_issues
             ],

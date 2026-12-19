@@ -79,8 +79,12 @@ def stream_reply(
     top_p: float = 0.9,
     enable_thinking: bool = False,
     timeout: float = 300.0,
+    prompt_text: str | None = None,
 ) -> Iterator[str]:
     """流式一轮对话生成：逐块 yield 新增文本，结束即返回。
+
+    ``prompt_text`` 给出时直接 tokenize 这段文本,不套对话模板——用于按
+    「指令→答案」格式(如 Alpaca)训练的模型,保证输入格式与训练时一致。
 
     ``enable_thinking`` 透传给 chat template（Qwen3 系列支持；其他模板
     的 jinja 会忽略未使用变量，安全）。``timeout`` 是 streamer 队列的取数
@@ -94,13 +98,16 @@ def stream_reply(
 
     # 新版 transformers 默认 return_dict=True：返回 BatchEncoding（dict-like），
     # 直接 .shape 会走 __getattr__ 抛空消息 AttributeError——必须按键取值
-    encoded = tokenizer.apply_chat_template(
-        messages,
-        add_generation_prompt=True,
-        return_tensors="pt",
-        enable_thinking=enable_thinking,
-        return_dict=True,
-    )
+    if prompt_text is None:
+        encoded = tokenizer.apply_chat_template(
+            messages,
+            add_generation_prompt=True,
+            return_tensors="pt",
+            enable_thinking=enable_thinking,
+            return_dict=True,
+        )
+    else:
+        encoded = tokenizer(prompt_text, return_tensors="pt")
     input_ids = encoded["input_ids"].to(model.device)
     attention_mask = encoded.get("attention_mask")
     if attention_mask is not None:

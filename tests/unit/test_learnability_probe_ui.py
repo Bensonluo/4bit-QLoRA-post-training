@@ -59,7 +59,7 @@ def test_probe_generation_errors_remain_visible_even_when_baseline_is_zero(probe
     issue_table = next(table.value for table in page.dataframe if "生成问题" in table.value.columns)
     assert issue_table["行ID"].tolist() == ["failed-row", "short-row"]
     assert "输入超过上下文" in issue_table.iloc[0]["生成问题"]
-    assert "max_new_tokens" in issue_table.iloc[1]["生成问题"]
+    assert "每题最大生成 token 数" in issue_table.iloc[1]["生成问题"]
 
 
 def test_probe_candidates_table_with_strong_evidence_first(probe_page, monkeypatch):

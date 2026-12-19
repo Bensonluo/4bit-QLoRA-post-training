@@ -124,7 +124,7 @@ def cold_result(route, tmp_path, *, app=None):
 @pytest.mark.parametrize(
     "route,title",
     [
-        ("Registry", "模型注册表"),
+        ("Registry", "模型与版本"),
         ("Showcase", "示例与历史"),
         ("Training_Lab", "训练实验室"),
     ],

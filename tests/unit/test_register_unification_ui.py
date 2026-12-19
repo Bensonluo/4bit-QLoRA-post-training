@@ -42,10 +42,10 @@ def test_page_titles_and_headings_localized():
     非专家用户第一眼看到的页面名不能是英文——页面名是导航的地基。"""
     assert 'st.title("📊 实验记录")' in _source(PAGE_EXP)
     assert 'page_title="实验记录"' in _source(PAGE_EXP)
-    assert 'st.title("⚖️ 模型对比")' in _source(PAGE_CMP)
-    assert 'page_title="模型对比"' in _source(PAGE_CMP)
-    assert 'st.title("🏛️ 模型注册表")' in _source(PAGE_REG)
-    assert 'page_title="模型注册表"' in _source(PAGE_REG)
+    assert 'st.title("⚖️ 模型对照")' in _source(PAGE_CMP)  # R195: 与导航栏同名
+    assert 'page_title="模型对照"' in _source(PAGE_CMP)
+    assert 'st.title("🏛️ 模型与版本")' in _source(PAGE_REG)
+    assert 'page_title="模型与版本"' in _source(PAGE_REG)
     hero = _source(UI / "components/workspace.py")
     assert "先说业务目标，再看数据" in hero, "app 首页既有中文 hero 区不得漂移"
 

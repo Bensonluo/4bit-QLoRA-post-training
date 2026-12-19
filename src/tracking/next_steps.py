@@ -143,7 +143,7 @@ def _dataset_short_name(dataset_name: str) -> str:
         if folder.startswith("intake-"):
             # The intake page's task list ends each row with the start of the same
             # id: the two pages can be matched by eye.
-            return f"数据入口任务 {short_task_id(folder.removeprefix('intake-'))}"
+            return f"目标与数据任务 {short_task_id(folder.removeprefix('intake-'))}"
         # A wizard-style folder name is readable; a digest folder is cut to 8.
         return folder if not _DIGEST.fullmatch(folder) else folder[:8]
     if path.stem in {"train", "val", "test", "valid", "validation"}:

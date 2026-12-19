@@ -396,5 +396,6 @@ def test_cli_probe_truncated_below_baseline_prints_retest_first(
     )
     assert _run_probe(monkeypatch, service, evaluation_root, session) == 0
     _, err = capsys.readouterr()
-    assert "条生成被截断" in err and "加大 max_new_tokens" in err
+    assert "条生成被截断" in err and "加大生成长度上限（max_new_tokens" in err
     assert "任务定义或标注口径" not in err
+    assert "页面上叫" not in err, "命令行输出不该引用页面上的控件名(命令行里没有页面)"

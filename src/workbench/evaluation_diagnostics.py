@@ -180,10 +180,10 @@ def truncation_warning_sentence(truncation_models: list[tuple[str, int]], limit:
     只陈述截断事实与核查顺序，不认定原因；协议未记录上限时不编造当前值。
     """
     counts = "、".join(f"{label} {count} 题" for label, count in truncation_models)
-    limit_note = f"，当前 max_new_tokens 为 {limit}" if limit is not None else ""
+    limit_note = f"，当前生成长度上限（max_new_tokens）为 {limit}" if limit is not None else ""
     return (
         f"多个输出因触及生成长度上限被截断（{counts}{limit_note}）；"
-        "先核查 max_new_tokens 是否小于最短合法答案、输出是否在重复生成，"
+        "先核查生成长度上限（max_new_tokens）是否小于最短合法答案、输出是否在重复生成，"
         "再决定是否加长——触及上限不等于只需增加长度。"
     )
 

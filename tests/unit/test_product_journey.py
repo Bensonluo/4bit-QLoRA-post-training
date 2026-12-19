@@ -171,7 +171,7 @@ def test_demo_task_zero_key_journey_to_preflight(journey):
     本测试用仓库自带演示文件(不造内联副本)逐关真跑:创建(演示目标同一来源)
     → 基础分析 → 对比核验 → 样例确认 → 全量验证/确认 → 盲标核验 → 物化
     → 真实 tokenizer 预检 passed。任何一道门禁对演示数据失效,或演示文件
-    被改动到走不完旅程,本测试即红。顺带钉死文档口径 2 条样例/10 条全量。
+    被改动到走不完旅程,本测试即红。顺带钉死文档口径 8 条样例/10 条全量。
     """
     intake, _training, model = journey
     root = Path(__file__).resolve().parents[2]
@@ -180,8 +180,8 @@ def test_demo_task_zero_key_journey_to_preflight(journey):
     assert sample is not None and full is not None, (
         "演示文件不在场——入口将如实隐藏;先恢复 data/custom/examples/ 再谈零密钥承诺"
     )
-    # 文档口径钉死:agent-setup「虚构售后工单样例（2 条）」「配套演示全量数据（虚构，10 条）」。
-    assert sample[1].decode("utf-8").strip().count("\n") == 2, "样例必须是 2 条数据行"
+    # 文档口径钉死:agent-setup「虚构售后工单样例（8 条）」「配套演示全量数据（虚构，10 条）」。
+    assert sample[1].decode("utf-8").strip().count("\n") == 8, "样例必须是 8 条数据行"
     assert full[1].decode("utf-8").strip().count("\n") == 10, "全量必须是 10 条数据行"
 
     # ① 演示入口代劳的「找文件+填表」:目标与文件全部来自 demo_task 单一来源

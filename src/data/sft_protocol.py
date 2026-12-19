@@ -64,6 +64,14 @@ def _render_chat(tokenizer: Any, user: str, answer: str | None) -> str:
     return rendered
 
 
+def render_alpaca_instruction_prompt(row: dict[str, Any]) -> str:
+    """Alpaca 格式的生成提示(到 ``### Response:`` 为止),不需要 tokenizer。
+
+    供「模型试用」等消费侧使用,保证输入格式与训练时逐字一致。
+    """
+    return _alpaca_prompt(row)
+
+
 def render_sft_prompt(row: dict[str, Any], tokenizer: Any, protocol: str = LEGACY_PROTOCOL) -> str:
     """Render only the generation prompt, independently of the reference answer."""
     protocol = validate_protocol(protocol)

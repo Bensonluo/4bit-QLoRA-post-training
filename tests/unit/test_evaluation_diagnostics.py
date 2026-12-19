@@ -1058,8 +1058,8 @@ def test_warning_sentences_single_source_shared_by_page_and_summary() -> None:
 
     truncation = truncation_warning_sentence([("基座", 2), ("本轮微调", 1)], 32)
     assert truncation == (
-        "多个输出因触及生成长度上限被截断（基座 2 题、本轮微调 1 题，当前 max_new_tokens 为 32）；"
-        "先核查 max_new_tokens 是否小于最短合法答案、输出是否在重复生成，"
+        "多个输出因触及生成长度上限被截断（基座 2 题、本轮微调 1 题，当前生成长度上限（max_new_tokens）为 32）；"
+        "先核查生成长度上限（max_new_tokens）是否小于最短合法答案、输出是否在重复生成，"
         "再决定是否加长——触及上限不等于只需增加长度。"
     )
     # 协议未记录上限:不拼「当前 max_new_tokens」段,不编造数值

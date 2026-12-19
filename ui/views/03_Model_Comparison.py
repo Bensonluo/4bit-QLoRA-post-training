@@ -28,8 +28,8 @@ from ui.components.shell import display_navigation
 from ui.config import DOMAINS_DIR
 from ui.runtime import DISPLAY_ONLY
 
-st.set_page_config(page_title="模型对比", page_icon="⚖️", layout="wide")
-st.title("⚖️ 模型对比")
+st.set_page_config(page_title="模型对照", page_icon="⚖️", layout="wide")
+st.title("⚖️ 模型对照")
 st.caption("选择两条评测记录，先看指标差值，再检查分组与错误样本。")
 
 if render_archive_source(key="comparison-history", local_label="本地模型对照"):
@@ -105,7 +105,7 @@ if len(data) < 2:
     # 案例域（medical_entity）不加旗舰指路：其评测结果走领域评测脚本路径，指去
     # wizard test 门是失实指路（对齐 02 页 fallback 分支裁决）；共享出口句对两域诚实。
     # 出口裁决 00 不去 02（r111-scout 核实）：02 无发起评测能力，指过去是空→空接力
-    st.info("去训练实验室发起（下一个）训练吧。已有的评测结果可在「评测结果」页查看。")
+    st.info("去训练实验室发起（下一个）训练吧。已有的评测结果可在「评测证据」页查看。")
     # st.stop 封页前给出最后一条出路（R108-R110 空态死端范式）：否则用户只能靠侧栏自救
     if st.button("🏋️ 去训练实验室", type="primary"):
         st.switch_page("views/00_Training_Lab.py")

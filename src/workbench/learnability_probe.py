@@ -379,7 +379,8 @@ def low_baseline_triage_lines(result: dict) -> list[str]:
     if truncated_count:
         lines.append(
             f"{truncated_count} 条生成被截断——被截断的输出已按不匹配计，当前分数被截断压低；"
-            "先加大 max_new_tokens 重测，再判断是模板还是任务定义的问题。"
+            "先加大生成长度上限（max_new_tokens）重测，"
+            "再判断是模板还是任务定义的问题。"
         )
     vocabulary = result.get("label_vocabulary")
     unknown_answers = (

@@ -32,9 +32,9 @@ else:
     # 入口页——00/05 此前对它零提及（审计证实），两扇数据门互不指路。
     st.caption(
         "有原始表格、想直接转成训练集——你找对了。想从业务目标出发、由产品引导完成"
-        "分析→核对→训练→评测？去数据入口。"
+        "分析→核对→训练→评测？去「目标与数据」页。"
     )
-    if st.button("🚪 去数据入口"):
+    if st.button("🚪 去目标与数据"):
         st.switch_page("views/07_Data_Intake.py")
 
 with st.expander("数据向导配置（只读）") if DISPLAY_ONLY else st.container():
@@ -474,7 +474,7 @@ with st.expander("数据向导配置（只读）") if DISPLAY_ONLY else st.conta
         )
     else:
         train_path = out_dir / "train.json"
-        if st.button("🏋️ 送去 Training Lab 训练", type="primary", use_container_width=True):
+        if st.button("🏋️ 送去训练实验室训练", type="primary", use_container_width=True):
             # 页内交接：预填 Training Lab 的数据集字段后跳转，全程不落终端
             st.session_state["dataset_input"] = str(train_path)
             st.session_state["wizard_handoff"] = {

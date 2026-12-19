@@ -445,7 +445,7 @@ def test_high_truncation_ratio_hints_max_new_tokens_check():
     joined = "\n".join(lines)
     assert "触及生成长度上限被截断" in joined
     assert "基座 2 题" in joined and "本轮微调 2 题" in joined
-    assert "max_new_tokens 是否小于最短合法答案" in joined
+    assert "生成长度上限（max_new_tokens）是否小于最短合法答案" in joined
     assert "触及上限不等于只需增加长度" in joined
     # 报告未带协议时不编造当前值。
     assert "当前 max_new_tokens" not in joined
@@ -457,7 +457,7 @@ def test_high_truncation_ratio_names_current_limit_when_protocol_present():
         protocol={"max_new_tokens": 64},
     )
     joined = "\n".join(summarize_comparison(report))
-    assert "当前 max_new_tokens 为 64" in joined
+    assert "当前生成长度上限（max_new_tokens）为 64" in joined
 
 
 def test_low_truncation_ratio_does_not_hint_max_new_tokens():

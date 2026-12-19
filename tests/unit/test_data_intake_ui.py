@@ -1338,7 +1338,7 @@ def test_demo_task_entry_creates_real_session(data_page):
     ).read_bytes()
     assert loaded.source.digest == hashlib.sha256(sample_bytes).hexdigest()
     assert loaded.source.scope == "sample"
-    assert len(loaded.source.rows) == 2
+    assert len(loaded.source.rows) == 8
     # 一键之后落在真实任务视图:后续每一步(基础分析、预览核对……)与真实任务完全相同
     assert any(
         expander.label == "没有 Agent 服务？用基础分析开始（产品内置判断，无需任何密钥）"

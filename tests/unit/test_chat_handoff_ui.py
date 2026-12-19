@@ -1,0 +1,394 @@
+"""训练页「下一步」→「模型试用」一键交接(R196)。
+
+此前 00 页下一步面板只写「到「模型试用」页选 `<路径>` 直接对话」,用户要
+自己切页、再在 30 项下拉里按目录名找回同一个模型。本轮沿用 05→00 的
+wizard_handoff 先例(session_state + switch_page):按钮带上模型路径跳转,
+06 页下拉按路径预选。
+
+钉型:旅程钉×3(06 页预选 / 找不到时回落默认 / 00→06 端到端真跳转)。
+"""
+
+import json
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("streamlit")
+
+ROOT = Path(__file__).resolve().parents[2]
+UI = ROOT / "ui"
+
+
+def _model(tmp_path: Path, name: str) -> Path:
+    """outputs/<kind>/<name>:adapter 产物(adapter_config + 权重文件名)。"""
+    adapter = tmp_path / "outputs" / "sft" / name
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text(
+        json.dumps({"base_model_name_or_path": "Qwen/Qwen2.5-0.5B-Instruct"}),
+        encoding="utf-8",
+    )
+    return adapter
+
+
+def _nav_to_chat(tmp_path, monkeypatch, request_path: str | None):
+    """入口锚定导航到 06 页(同 test_chat_empty_state_ui 先例);
+    request_path = 训练页按钮写入的 chat_request。"""
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    if request_path is not None:
+        at.session_state["chat_request"] = request_path
+    return at.switch_page("views/06_Chat.py").run()
+
+
+def test_chat_page_preselects_requested_model(tmp_path, monkeypatch):
+    older = _model(tmp_path, "run-old")
+    wanted = _model(tmp_path, "run-wanted")
+    at = _nav_to_chat(tmp_path, monkeypatch, str(wanted))
+    assert not at.exception, [e.message for e in at.exception]
+    select = next(s for s in at.sidebar.selectbox if s.label == "模型")
+    assert select.value == "🔧 run-wanted（底座 Qwen/Qwen2.5-0.5B-Instruct）", (
+        "带着路径进来时下拉必须预选该模型,而不是列表第一项"
+    )
+    assert select.value != "🔧 run-old（底座 Qwen/Qwen2.5-0.5B-Instruct）"
+    assert "chat_request" not in at.session_state, "请求用完即清,刷新后不反复抢回选择"
+    assert older.exists()
+
+
+def test_chat_page_ignores_unknown_request(tmp_path, monkeypatch):
+    _model(tmp_path, "run-a")
+    at = _nav_to_chat(tmp_path, monkeypatch, str(tmp_path / "outputs" / "sft" / "gone"))
+    assert not at.exception, [e.message for e in at.exception]
+    select = next(s for s in at.sidebar.selectbox if s.label == "模型")
+    assert select.value.startswith("🔧 run-a"), "路径对不上时静默回落到默认第一项"
+    assert not at.error, "对不上的路径不该弹错误"
+
+
+def test_training_page_button_hands_off_model_path(tmp_path, monkeypatch):
+    """入口锚定旅程:训练实验室(有 finished run)→ 点「💬 去模型试用」→
+    树切到 06 模型试用页,且下拉预选的就是这次训练的 adapter。"""
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    out = _model(tmp_path, "run-x")
+    cfg = tmp_path / "outputs" / "configs" / "run-x.yaml"
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(
+        "model:\n"
+        "  name: Qwen/Qwen2.5-1.5B-Instruct\n"
+        f"training:\n  output_dir: {out}\n"
+        "data:\n  dataset_name: yahma/alpaca-cleaned\n"
+        "logging:\n  use_mlflow: true\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "outputs" / ".run_meta.json").write_text(
+        json.dumps(
+            {
+                "run-x": {
+                    "technique": "sft",
+                    "config_path": str(cfg),
+                    "log_path": str(tmp_path / "outputs" / "logs" / "run-x.log"),
+                    "pid": 123,
+                    "start_time": 0.0,
+                    "returncode": 0,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = at.switch_page("views/00_Training_Lab.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    btn = next((b for b in at.button if b.label == "💬 去模型试用"), None)
+    assert btn is not None, "adapter 就绪后下一步面板必须有一键去模型试用的按钮"
+    btn.click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(t.value == "模型试用" for t in at.title), "必须切到 06 模型试用页"
+    select = next(s for s in at.sidebar.selectbox if s.label == "模型")
+    assert select.value == "🔧 run-x（底座 Qwen/Qwen2.5-0.5B-Instruct）", (
+        "跳过去后下拉必须预选这次训练的模型"
+    )
+
+
+def test_chat_page_auto_loads_handed_off_model(tmp_path, monkeypatch):
+    """带着路径进来 → 不用再点「⚡ 加载模型」:页面直接处于已加载状态,
+    底座/adapter 与被预选的产物一致。真正读权重的一层打桩。"""
+    import src.inference.chat_engine as chat_engine
+
+    wanted = _model(tmp_path, "run-wanted")
+    calls: list[tuple[str, str | None]] = []
+
+    def _fake_load(base: str, adapter: str | None) -> tuple[object, object]:
+        calls.append((base, adapter))
+        return (object(), object())
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", _fake_load)
+    at = _nav_to_chat(tmp_path, monkeypatch, str(wanted))
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls == [("Qwen/Qwen2.5-0.5B-Instruct", str(wanted))], "必须自动加载被交接的模型,恰一次"
+    assert at.session_state["chat_adapter"] == str(wanted)
+    assert any("已加载" in c.value for c in at.caption), "主区必须显示已加载"
+
+
+def test_chat_page_without_request_does_not_auto_load(tmp_path, monkeypatch):
+    """自己从导航进 06 页(无交接):照旧等用户点加载,不擅自加载占显存。"""
+    import src.inference.chat_engine as chat_engine
+
+    _model(tmp_path, "run-a")
+    calls: list[object] = []
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda base, adapter: calls.append(base))
+    at = _nav_to_chat(tmp_path, monkeypatch, None)
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls == [], "没有交接请求时不得自动加载"
+    assert any("在左侧选择模型并点" in i.value for i in at.info)
+
+
+def test_handoff_switching_from_another_model_says_so(tmp_path, monkeypatch):
+    """已加载 run-a 时带着 run-wanted 进来:替换成立,但要明说换过、旧对话已清。"""
+    import src.inference.chat_engine as chat_engine
+
+    _model(tmp_path, "run-old")
+    wanted = _model(tmp_path, "run-wanted")
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda base, adapter: (object(), object()))
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at.session_state["chat_base"] = "Qwen/other"
+    at.session_state["chat_adapter"] = None
+    at.session_state["chat_messages"] = [{"role": "user", "content": "旧问题"}]
+    at.session_state["chat_request"] = str(wanted)
+    at = at.switch_page("views/06_Chat.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert at.session_state["chat_adapter"] == str(wanted), "交接的模型必须成为当前模型"
+    assert at.session_state["chat_messages"] == [], "切换模型后旧对话不串到新模型上"
+    assert any("换过模型" in i.value and "Qwen/other" in i.value for i in at.info), (
+        "静默替换不允许:必须告知从哪个模型换过来、旧对话已清空"
+    )
+    at.run()
+    assert not any("换过模型" in i.value for i in at.info), "提示只出现一次,刷新即清"
+
+
+def test_handoff_same_model_again_is_silent(tmp_path, monkeypatch):
+    """已加载的就是被交接的模型:不重置对话、不提示。"""
+    import src.inference.chat_engine as chat_engine
+
+    wanted = _model(tmp_path, "run-wanted")
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda base, adapter: (object(), object()))
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at.session_state["chat_base"] = "Qwen/Qwen2.5-0.5B-Instruct"
+    at.session_state["chat_adapter"] = str(wanted)
+    at.session_state["chat_messages"] = [{"role": "user", "content": "留着"}]
+    at.session_state["chat_request"] = str(wanted)
+    at = at.switch_page("views/06_Chat.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert at.session_state["chat_messages"] == [{"role": "user", "content": "留着"}], (
+        "同一个模型再交接一次不该清掉正在进行的对话"
+    )
+    assert not any("换过模型" in i.value for i in at.info)
+
+
+def test_manual_load_of_another_model_also_says_so(tmp_path, monkeypatch):
+    """手动路径同一个口径:已加载 run-old,在下拉里选 run-wanted 点「⚡ 加载模型」
+    → 换模型成立并告知换过(对话照旧清空)。"""
+    import src.inference.chat_engine as chat_engine
+
+    _model(tmp_path, "run-old")
+    _model(tmp_path, "run-wanted")
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda base, adapter: (object(), object()))
+    from streamlit.testing.v1 import AppTest
+
+    import ui.config
+
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    monkeypatch.setattr(ui.config, "PROJECT_ROOT", tmp_path)
+    at = at.switch_page("views/06_Chat.py").run()
+    assert not at.exception, [e.message for e in at.exception]
+    select = next(s for s in at.sidebar.selectbox if s.label == "模型")
+    first = select.value
+    other = next(v for v in select.options if v != first and v.startswith("🔧"))
+    select.select(first).run()
+    next(b for b in at.button if b.label == "⚡ 加载模型").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("换过模型" in i.value for i in at.info), "首次加载不算换模型"
+    select = next(s for s in at.sidebar.selectbox if s.label == "模型")
+    select.select(other).run()
+    next(b for b in at.button if b.label == "⚡ 加载模型").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(
+        "换过模型" in i.value and first.split("（")[0].split()[-1] in i.value for i in at.info
+    ), "手动换成别的模型也必须告知换过"
+
+
+def test_chat_page_names_the_system_prompt_in_plain_words(tmp_path, monkeypatch):
+    """交接进来的非专家用户第一次见到「System prompt」这个英文术语:
+    控件名先说人话,括号里保留术语。"""
+    _model(tmp_path, "run-a")
+    at = _nav_to_chat(tmp_path, monkeypatch, None)
+    assert not at.exception, [e.message for e in at.exception]
+    labels = [t.label for t in at.sidebar.text_area]
+    assert any(t.label == "任务说明（System prompt）" for t in at.sidebar.text_area), labels
+    assert "System prompt" not in labels, "不得只剩英文术语"
+
+
+def _run_with_dataset(tmp_path: Path, rows: list[dict], protocol: str | None = None) -> Path:
+    """一次有训练数据的运行:adapter 产物 + 配置 + 运行记录 + 数据集。"""
+    import yaml
+
+    out = _model(tmp_path, "run-x")
+    ds = tmp_path / "data" / "splits" / "train.jsonl"
+    ds.parent.mkdir(parents=True)
+    ds.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows), encoding="utf-8")
+    cfg = tmp_path / "outputs" / "configs" / "run-x.yaml"
+    cfg.parent.mkdir(parents=True)
+    data = {"dataset_name": str(ds)}
+    if protocol:
+        data.update(sft_protocol=protocol, format="alpaca")
+    cfg.write_text(
+        yaml.safe_dump({"training": {"output_dir": str(out)}, "data": data}), encoding="utf-8"
+    )
+    (tmp_path / "outputs" / ".run_meta.json").write_text(
+        json.dumps({"run-x": {"technique": "sft", "config_path": str(cfg), "returncode": 0}}),
+        encoding="utf-8",
+    )
+    return out
+
+
+def _chat_with_fake_model(tmp_path, monkeypatch, request_path: str | None):
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda base, adapter: (object(), object()))
+
+    def _fake_stream(model, tokenizer, history, **_: object):
+        return iter([f"答:{m['content']}" for m in history if m["role"] == "user"][-1:])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    return _nav_to_chat(tmp_path, monkeypatch, request_path)
+
+
+def test_chat_offers_inputs_from_the_training_data(tmp_path, monkeypatch):
+    """加载后对话区不是空白:给出这个模型训练时见过的 3 条输入,点一条直接发送。
+    文案如实说明来源是训练集(答得好不代表泛化)。"""
+    out = _run_with_dataset(
+        tmp_path,
+        [
+            {"instruction": "杯子破损该怎么申请售后？", "output": "补发"},
+            {"instruction": "物流一直不更新怎么办？", "output": "联系承运方"},
+            {"instruction": "发票抬头写错了能改吗？", "output": "可以"},
+            {"instruction": "第四条不应出现", "output": "x"},
+        ],
+    )
+    at = _chat_with_fake_model(tmp_path, monkeypatch, str(out))
+    assert not at.exception, [e.message for e in at.exception]
+    labels = [b.label for b in at.button]
+    assert "杯子破损该怎么申请售后？" in labels, labels
+    assert "物流一直不更新怎么办？" in labels
+    assert not any("第四条" in label for label in labels), "最多 3 条"
+    assert any("训练集" in c.value and "train.jsonl" in c.value for c in at.caption), (
+        "必须说明示例来自哪个训练集文件"
+    )
+    next(b for b in at.button if b.label == "杯子破损该怎么申请售后？").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    messages = at.session_state["chat_messages"]
+    assert [m["content"] for m in messages] == [
+        "杯子破损该怎么申请售后？",
+        "答:杯子破损该怎么申请售后？",
+    ], "点示例 = 发送这一条并得到回复"
+    assert not any(b.label == "杯子破损该怎么申请售后？" for b in at.button), (
+        "对话开始后不再显示示例,不挤占对话区"
+    )
+
+
+def test_chat_without_training_data_shows_no_examples(tmp_path, monkeypatch):
+    """拿不到训练数据(自定义底座)时不出提示区,也不报错。"""
+    _model(tmp_path, "run-a")
+    at = _chat_with_fake_model(tmp_path, monkeypatch, str(tmp_path / "outputs" / "sft" / "run-a"))
+    assert not at.exception, [e.message for e in at.exception]
+    assert not at.error
+    assert not any("训练集" in c.value for c in at.caption)
+
+
+def test_chat_sends_the_training_prompt_format_for_alpaca_models(tmp_path, monkeypatch):
+    """按「指令→答案」(Alpaca)格式训练的模型:页面发的必须是训练时的原格式,
+    不能套对话模板——否则试的是另一种输入格式。前文不带入(模型没学过多轮)。"""
+    import src.inference.chat_engine as chat_engine
+
+    calls: list[dict] = []
+
+    def _fake_stream(model, tokenizer, history, **kwargs):
+        calls.append({"history": history, **kwargs})
+        return iter(["L8"])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [
+            {"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"},
+            {"instruction": "根据 signal 输出 route。", "input": "signal: birch", "output": "R3"},
+        ],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("单轮" in c.value and "训练时" in c.value for c in at.caption), (
+        "必须告知:这个模型按单轮指令格式训练,每条消息独立作答"
+    )
+    next(b for b in at.button if b.label == "signal: amber").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls[-1]["prompt_text"] == (
+        "### Instruction:\n根据 signal 输出 route。\n\n### Input:\nsignal: amber\n\n### Response:\n"
+    ), "必须原样使用训练时的提示格式"
+    # 第二条:手输入,不带 input;上一轮的问答不进入模型输入
+    next(c for c in at.chat_input if "输入消息" in c.placeholder).set_value("signal: cobalt").run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls[-1]["prompt_text"] == ("### Instruction:\nsignal: cobalt\n\n### Response:\n")
+
+
+def test_chat_keeps_the_chat_template_for_native_models(tmp_path, monkeypatch):
+    import src.inference.chat_engine as chat_engine
+
+    calls: list[dict] = []
+    monkeypatch.setattr(
+        chat_engine,
+        "stream_reply",
+        lambda m, t, history, **kw: calls.append({"history": history, **kw}) or iter(["ok"]),
+    )
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [
+            {"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"},
+            {"instruction": "根据 signal 输出 route。", "input": "signal: green", "output": "R6"},
+        ],
+        protocol="native_chat_answer_only_v1",
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("单轮" in c.value for c in at.caption), "对话模板训练的模型不出单轮说明"
+    next(b for b in at.button if b.label == "signal: amber").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert calls[-1].get("prompt_text") is None, "native 协议照常走对话模板"
+    assert calls[-1]["history"] == [
+        {"role": "user", "content": "根据 signal 输出 route。\n\nsignal: amber"}
+    ]
