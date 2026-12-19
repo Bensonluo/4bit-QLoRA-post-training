@@ -1005,7 +1005,7 @@ def test_added_training_rows_can_be_sent_to_the_training_page(tmp_path, monkeypa
     assert any("对话页的补充数据" in str(x.value) for x in at.success), [
         str(x.value)[:120] for x in at.success
     ]
-    assert next(t for t in at.text_input if t.label == "数据集（HF 名称或本地路径）").value == (
+    assert next(t for t in at.text_input if t.label == "数据集（在线名称或本地路径）").value == (
         str(path)
     )
 

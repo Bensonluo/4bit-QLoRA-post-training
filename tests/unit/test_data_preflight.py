@@ -234,3 +234,116 @@ def test_preflight_module_has_no_heavy_imports() -> None:
     heavy = {"torch", "transformers", "peft", "datasets"}
     new = set(sys.modules) - before
     assert not (new & heavy), f"preflight 引入了重依赖: {new & heavy}"
+
+
+class TestCheckDatasetForTechnique:
+    """R310：DPO/GRPO 的数据契约与 SFT 不同，提交前按技术体检。"""
+
+    def test_default_dataset_is_blocked_for_dpo(self) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        errors = check_dataset_for_technique("yahma/alpaca-cleaned", "dpo")
+        assert len(errors) == 1
+        assert "chosen" in errors[0] and "rejected" in errors[0]
+
+    def test_default_dataset_is_blocked_for_grpo(self) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        errors = check_dataset_for_technique("yahma/alpaca-cleaned", "grpo")
+        assert len(errors) == 1
+        assert "prompt" in errors[0]
+
+    def test_default_dataset_stays_valid_for_sft(self) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        assert check_dataset_for_technique("yahma/alpaca-cleaned", "sft") == []
+
+    def test_other_online_names_are_not_checked(self) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        assert check_dataset_for_technique("trl-lib/ultrafeedback_binarized", "dpo") == []
+
+    def test_local_alpaca_file_is_blocked_for_dpo(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        path = tmp_path / "pairs.json"
+        _write_json(path, ALPACA)
+        errors = check_dataset_for_technique(str(path), "dpo")
+        assert any("prompt" in e and "chosen" in e for e in errors)
+
+    def test_local_preference_file_passes_for_dpo(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        path = tmp_path / "pairs.json"
+        _write_json(
+            path,
+            [{"prompt": "Q", "chosen": "good", "rejected": "bad"} for _ in range(3)],
+        )
+        assert check_dataset_for_technique(str(path), "dpo") == []
+
+    def test_records_missing_a_field_are_blocked_for_grpo(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        path = tmp_path / "g.json"
+        _write_json(path, [{"prompt": "Q", "answer": "A"}, {"question": "Q2"}])
+        errors = check_dataset_for_technique(str(path), "grpo")
+        assert len(errors) == 1 and "第 2 条" in errors[0]
+
+    def test_missing_file_reports_the_sft_message(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        errors = check_dataset_for_technique(str(tmp_path / "nope.json"), "grpo")
+        assert len(errors) == 1 and "不存在" in errors[0]
+
+    def test_grpo_accuracy_reward_needs_the_answer_field(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        path = tmp_path / "g.json"
+        _write_json(path, [{"prompt": "Q"} for _ in range(2)])
+        assert check_dataset_for_technique(str(path), "grpo", extra_fields=("answer",)) != []
+        assert check_dataset_for_technique(str(path), "grpo") == []
+
+    def test_grpo_cosine_reward_needs_the_reference_field(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_technique
+
+        path = tmp_path / "g.json"
+        _write_json(path, [{"prompt": "Q", "reference": "R"}])
+        assert check_dataset_for_technique(str(path), "grpo", extra_fields=("reference",)) == []
+
+
+class TestLocalPathRuleR317:
+    """含两个及以上斜杠的名字不可能是数据集在线名（在线名只能是 `名` 或 `组织/名`），按本地路径处理。"""
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "outputs/wizard/demo/train",
+            "outputs\\wizard\\demo\\train",
+            "data\\raw\\drugs",
+        ],
+    )
+    def test_multi_segment_names_are_local(self, name: str) -> None:
+        assert looks_like_local_path(name) is True
+
+    @pytest.mark.parametrize(
+        "name", ["wikipedia", "yahma/alpaca-cleaned", "trl-lib/ultrafeedback_binarized"]
+    )
+    def test_online_names_stay_online(self, name: str) -> None:
+        assert looks_like_local_path(name) is False
+
+    def test_misspelled_nested_path_reports_missing_file(self, tmp_path) -> None:
+        from src.data.preflight import check_dataset_for_sft
+
+        (tmp_path / "outputs").mkdir()
+        errors, insp = check_dataset_for_sft("outputs/wizard/demo/therain")
+        assert insp is not None and "不存在" in errors[0]
+
+    def test_default_dataset_message_ignores_reward_fields(self) -> None:
+        """R319：默认数据集本来就整个用不了，不必再连带说奖励字段，避免读起来绕。"""
+
+        from src.data.preflight import check_dataset_for_technique
+
+        (msg,) = check_dataset_for_technique(
+            "yahma/alpaca-cleaned", "grpo", extra_fields=("answer",)
+        )
+        assert "prompt" in msg and "answer" not in msg

@@ -13,6 +13,8 @@ pytest.importorskip("streamlit")
 
 ROOT = Path(__file__).resolve().parents[2]
 
+PREF_DATASET = "trl-lib/ultrafeedback_binarized"
+
 
 def _dpo_page(tmp_path, monkeypatch):
     from streamlit.testing.v1 import AppTest
@@ -72,6 +74,8 @@ def test_a_reference_that_differs_from_the_base_needs_confirmation(tmp_path, mon
     launches = []
     _stub_runner(monkeypatch, launches)
     next(t for t in page.text_input if "运行名" in t.label).input("dpo_ref_check")
+    # R310：DPO 默认数据集会被契约体检挡下，换成偏好格式的数据集名
+    next(t for t in page.text_input if "数据集" in t.label).input(PREF_DATASET)
     base = next(s for s in page.selectbox if s.label == "底座模型").value
     ref = next(s for s in page.selectbox if s.label == "参考模型")
     # options 是显示名「内部名 (体积)」，set_value 要传内部名
@@ -93,6 +97,7 @@ def test_matching_reference_launches_without_confirmation(tmp_path, monkeypatch)
     launches = []
     _stub_runner(monkeypatch, launches)
     next(t for t in page.text_input if "运行名" in t.label).input("dpo_same_ref")
+    next(t for t in page.text_input if "数据集" in t.label).input(PREF_DATASET)
     _click_start(page)
     assert not page.exception, [e.message for e in page.exception]
     assert len(launches) == 1
@@ -104,6 +109,7 @@ def test_switching_the_reference_back_removes_the_confirmation(tmp_path, monkeyp
     launches = []
     _stub_runner(monkeypatch, launches)
     next(t for t in page.text_input if "运行名" in t.label).input("dpo_ref_fixed")
+    next(t for t in page.text_input if "数据集" in t.label).input(PREF_DATASET)
     base = next(s for s in page.selectbox if s.label == "底座模型").value
     ref = next(s for s in page.selectbox if s.label == "参考模型")
     ref.set_value(next(o.split(" (")[0] for o in ref.options if not o.startswith(base + " ")))

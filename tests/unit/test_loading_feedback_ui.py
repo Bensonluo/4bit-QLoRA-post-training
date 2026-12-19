@@ -65,11 +65,11 @@ def test_lab_dataset_preflights_wrapped_in_spinner():
     """00 两处数据集体检(手动「体检」按钮 + 提交时 SFT 强制预检)都包
     spinner:大 JSON 全量解析可达数秒,且提交路径此前完全无反馈。"""
     source = _source(PAGE_LAB)
+    # R314：手动体检按所选技术走 _check（SFT / DPO / GRPO 各看各的字段），仍须包在 spinner 内。
     assert re.search(
-        r'with st\.spinner\("正在体检数据集格式与样本…"\):\n'
-        r"\s+pv_errors, pv_insp = check_dataset_for_sft\(pv_path\)",
+        r'with st\.spinner\("正在体检数据集格式与样本…"\):\n\s+pv_errors, pv_insp = _check\(pv_path\)',
         source,
-    ), "手动体检按钮的 check_dataset_for_sft 必须包在 st.spinner 内"
+    ), "手动体检按钮的体检调用（_check）必须包在 st.spinner 内"
     assert re.search(
         r'with st\.spinner\("正在体检数据集格式与样本…"\):\n'
         r"\s+ds_errors, ds_insp = check_dataset_for_sft\(dataset\)",

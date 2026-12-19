@@ -233,11 +233,11 @@ def test_corrections_handoff_from_the_chat_page_prefills_the_dataset(monkeypatch
     assert "不是在当前这个模型上接着练" in banners[0] and "行数很少" in banners[0]
     assert next(s for s in app.selectbox if s.label == "底座模型").value == "Qwen/Qwen3-1.7B"
     assert any("同一个底座" in c.value and "Qwen/Qwen3-1.7B" in c.value for c in app.caption)
-    box = next(t for t in app.text_input if t.label == "数据集（HF 名称或本地路径）")
+    box = next(t for t in app.text_input if t.label == "数据集（在线名称或本地路径）")
     assert box.value == "/tmp/outputs/corrections/run-x.json"
     app.run()
     assert not any("对话页的补充数据" in str(x.value) for x in app.success), "横幅只出现一次"
-    assert next(t for t in app.text_input if t.label == "数据集（HF 名称或本地路径）").value == (
+    assert next(t for t in app.text_input if t.label == "数据集（在线名称或本地路径）").value == (
         "/tmp/outputs/corrections/run-x.json"
     )
 

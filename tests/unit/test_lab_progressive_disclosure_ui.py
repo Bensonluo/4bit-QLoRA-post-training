@@ -86,7 +86,7 @@ def test_configure_defaults_to_basic_view(tmp_path, monkeypatch):
     assert ("高级参数", False) in toggles, "高级参数 toggle 必须存在且默认关"
 
     labels_tb = [t.label for t in page.text_input]
-    assert "数据集（HF 名称或本地路径）" in labels_tb, "基础:数据集在场"
+    assert "数据集（在线名称或本地路径）" in labels_tb, "基础:数据集在场"
     assert "运行名" in labels_tb, "基础:运行名在场"
     sel_labels = [s.label for s in page.selectbox]
     assert "底座模型" in sel_labels, "基础:底座模型在场"

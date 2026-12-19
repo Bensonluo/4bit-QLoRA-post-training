@@ -37,12 +37,18 @@ class DatasetInspection:
 def looks_like_local_path(dataset_name: str) -> bool:
     """区分本地文件与 HF 数据集名。
 
-    HF 名是 ``org/name`` 形态（如 yahma/alpaca-cleaned），本身含 ``/``——
-    不能拿斜杠当判据。本地路径的可靠特征：以 .json/.jsonl 结尾，或以
-    /、./、../、~ 开头。无扩展名的本地目录路径会被当成 HF 名跳过检查
-    （向导导出的训练集恒为 .json，不受影响）。
+    HF 名只能是 ``名`` 或 ``组织/名``（huggingface_hub ``validate_repo_id`` 对
+    ``a/b/c`` 直接判非法），所以含两个及以上斜杠的名字一定是本地路径。其余判据：
+    以 .json/.jsonl 结尾，或以 /、./、../、~ 开头。单段的本地目录路径
+    （无扩展名）仍会被当成 HF 名跳过检查——向导导出的训练集恒为 .json，不受影响。
     """
-    return dataset_name.endswith(_JSON_SUFFIXES) or dataset_name.startswith(("/", "./", "../", "~"))
+    segments = max(dataset_name.count("/"), dataset_name.count("\\"))
+    return (
+        dataset_name.endswith(_JSON_SUFFIXES)
+        or dataset_name.startswith(("/", "./", "../", "~"))
+        or segments >= 2
+        or "\\" in dataset_name
+    )
 
 
 def _load_records(path: Path) -> tuple[list[dict], list[str]]:
@@ -96,6 +102,17 @@ def inspect_dataset_file(path: Path) -> DatasetInspection:
             errors=(
                 f"数据集文件不存在：{path}。请确认路径无误；"
                 f"向导导出的训练集在 outputs/wizard/<名称>/train.json。",
+            ),
+            warnings=(),
+        )
+    if path.is_dir():
+        return DatasetInspection(
+            fmt="",
+            n_records=0,
+            errors=(
+                f"{path} 是文件夹，不是数据文件，这里体检不了。训练时会照常尝试读取；"
+                f"想先检查格式，请指向导出的 .json / .jsonl 文件"
+                f"（向导导出的训练集在 outputs/wizard/<名称>/train.json）。",
             ),
             warnings=(),
         )
@@ -164,3 +181,55 @@ def check_dataset_for_sft(dataset_name: str) -> tuple[list[str], DatasetInspecti
     elif insp.warnings:
         errors.extend(insp.warnings)  # 缺字段的记录训练时必然报错 → 按阻断处理
     return errors, insp
+
+
+# 各技术的数据契约（首条字段）。SFT 走 check_dataset_for_sft。
+_TECHNIQUE_FIELDS: dict[str, tuple[str, ...]] = {
+    "dpo": ("prompt", "chosen", "rejected"),
+    "grpo": ("prompt",),
+}
+_TECHNIQUE_NAMES = {"dpo": "DPO", "grpo": "GRPO"}
+# 表单的默认数据集：指令 + 标准答案格式，只适用于 SFT。
+_SFT_DEFAULT_DATASET = "yahma/alpaca-cleaned"
+_MAX_MISSING_FIELD_RECORDS_SHOWN = 3
+
+
+def check_dataset_for_technique(
+    dataset_name: str, technique: str, extra_fields: tuple[str, ...] = ()
+) -> list[str]:
+    """DPO/GRPO 提交前的数据契约体检，返回阻断原因（空 = 可以往下走）。
+
+    DPO 需要偏好对（prompt/chosen/rejected），GRPO 需要 prompt 字段；表单默认的
+    指令数据集两者都用不了，以前要等模型下载完、加载数据时才报错。其它在线数据集名
+    本地不做检查（无法离线确认字段）。
+    """
+    base_fields = _TECHNIQUE_FIELDS.get(technique)
+    if base_fields is None:
+        return []
+    # extra_fields：所选奖励函数额外依赖的字段（如 accuracy → answer）。
+    fields = tuple(dict.fromkeys(base_fields + extra_fields))
+    name = _TECHNIQUE_NAMES[technique]
+    if not looks_like_local_path(dataset_name):
+        if dataset_name.strip() == _SFT_DEFAULT_DATASET:
+            shown = "、".join(base_fields)  # 只说该技术的基础字段；奖励字段此时无关
+            return [
+                f"默认数据集 {_SFT_DEFAULT_DATASET} 是「指令 + 标准答案」格式，只能用于 SFT；"
+                f"{name} 需要带 {shown} 字段的数据。换一个符合要求的数据集，"
+                f"或把训练后技术改回 SFT。"
+            ]
+        # 其它在线数据集：缺字段只会让该奖励恒为 0，已在选择框里说明。
+        return []
+    shown = "、".join(fields)
+    insp = inspect_dataset_file(Path(dataset_name))
+    if insp.errors:
+        return list(insp.errors)
+    records, _ = _load_records(Path(dataset_name))
+    missing = [i for i, rec in enumerate(records, 1) if not set(fields) <= set(rec)]
+    if not missing:
+        return []
+    head = "、".join(str(i) for i in missing[:_MAX_MISSING_FIELD_RECORDS_SHOWN])
+    more = f" 等 {len(missing)} 条" if len(missing) > _MAX_MISSING_FIELD_RECORDS_SHOWN else ""
+    return [
+        f"{name} 需要每条记录都有 {shown} 字段，第 {head} 条记录缺字段{more}。"
+        f"这份文件按「{insp.fmt or '未知'}」格式读取；数据向导导出的是 SFT 用的指令数据。"
+    ]

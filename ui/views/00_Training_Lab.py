@@ -34,6 +34,8 @@ st.set_page_config(page_title="训练实验室", page_icon="🏋️", layout="wi
 
 
 _RESUBMIT_HINT = "表单里的改动要点「开始训练」才生效；改好后请再点一次，这条红框才会更新。"
+# GRPO 奖励函数读取的字段：缺了不报错，只是该奖励恒为 0（reward_engine）。
+_GRPO_REWARD_FIELDS = {"accuracy": "answer", "cosine": "reference"}
 
 
 def _validate_run_name(name: str) -> str | None:
@@ -523,7 +525,7 @@ with tab_configure:
 
             # key 模式：Data Wizard 交接时可从 session_state 预填（见 05_Data_Wizard 收尾）
             dataset = st.text_input(
-                "数据集（HF 名称或本地路径）",
+                "数据集（在线名称或本地路径）",
                 value="yahma/alpaca-cleaned",
                 key="dataset_input",
                 disabled=DISPLAY_ONLY,
@@ -641,6 +643,11 @@ with tab_configure:
                     )
                 with g2:
                     num_generations = st.number_input("每提示词生成数", 2, 16, 4)
+                    _grpo_batch = batch_size * grad_accum
+                    st.caption(
+                        f"每个提示词一次生成几份回答来互相比分。"
+                        f"实际批大小（批大小 × 梯度累积 = {_grpo_batch}）要能被它整除。"
+                    )
                 with g3:
                     reward_funcs = st.multiselect(
                         "奖励函数",
@@ -648,8 +655,19 @@ with tab_configure:
                         default=["format", "accuracy"],
                         format_func=reward_label,
                         placeholder="至少选一个",
-                        help="评判模型答得好不好的标准，可多选；括号里是配置文件中的名字。",
+                        help="评判模型答得好不好的标准，可多选；括号里是配置文件中的名字。"
+                        "「答案匹配」要数据带 answer 字段，「与参考答案相近」要带 reference 字段；"
+                        "缺了的话这一项恒为 0，等于没选。",
                     )
+                    judge_model = ""
+                    if "llm_judge" in reward_funcs:
+                        judge_model = st.text_input(
+                            "评判模型（「大模型打分」用）",
+                            value="",
+                            placeholder="在线名称或本地路径，例如 Qwen/Qwen2.5-0.5B-Instruct",
+                            help="「大模型打分」会再加载一个小模型给每次回答打分，"
+                            "要额外占一份显存；选小一点的模型即可。不填无法开始训练。",
+                        )
 
             if advanced and is_cuda:
                 st.subheader("量化")
@@ -677,7 +695,10 @@ with tab_configure:
         elif technique == "grpo":
             technique_sections = {
                 "grpo": {"beta": grpo_beta, "num_generations": num_generations},
-                "reward": {"reward_funcs": reward_funcs},
+                "reward": {
+                    "reward_funcs": reward_funcs,
+                    **({"judge_model": judge_model} if judge_model else {}),
+                },
             }
         else:
             technique_sections = {}
@@ -759,27 +780,65 @@ with tab_configure:
             st.markdown("<div style='padding-top:1.55rem'></div>", unsafe_allow_html=True)
             pv_check = action_button("🔍 体检", width="stretch")
         if pv_check:
-            from src.data.preflight import check_dataset_for_sft, load_preview_records
+            from src.data.preflight import (
+                DatasetInspection,
+                check_dataset_for_sft,
+                check_dataset_for_technique,
+                inspect_dataset_file,
+                load_preview_records,
+                looks_like_local_path,
+            )
+
+            def _reward_fields() -> tuple[str, ...]:
+                return tuple(
+                    f
+                    for r, f in _GRPO_REWARD_FIELDS.items()
+                    if technique == "grpo" and r in reward_funcs
+                )
+
+            def _check(path: str) -> tuple[list[str], DatasetInspection | None]:
+                # 与提交时的强制预检同一套规则（SFT / DPO / GRPO 各看各的字段）
+                if technique in ("dpo", "grpo"):
+                    fields = _reward_fields()
+                    if not looks_like_local_path(path):
+                        return check_dataset_for_technique(
+                            path, technique, extra_fields=fields
+                        ), None
+                    return check_dataset_for_technique(
+                        path, technique, extra_fields=fields
+                    ), inspect_dataset_file(Path(path))
+                return check_dataset_for_sft(path)
 
             pv_path = pv_dataset.strip()
             if not pv_path:
                 st.warning("先填一个数据集路径（或直接提交，提交时也会强制预检）。")
             else:
                 with st.spinner("正在体检数据集格式与样本…"):
-                    pv_errors, pv_insp = check_dataset_for_sft(pv_path)
-                if pv_insp is None:
+                    pv_errors, pv_insp = _check(pv_path)
+                if pv_insp is None and Path(pv_path).expanduser().exists():
+                    st.warning(
+                        f"`{pv_path}` 是本地已有的文件或文件夹，但没有 .json/.jsonl 后缀，这里体检不了。"
+                        f"训练时会照常尝试读取；想先在这里检查格式，请指向导出的 .json / .jsonl 文件。"
+                    )
+                elif pv_insp is None:
                     st.info(
-                        f"`{pv_path}` 按 HF 数据集名处理（无 .json/.jsonl 后缀），"
+                        f"`{pv_path}` 按在线数据集名处理（无 .json/.jsonl 后缀），"
                         f"本地不做检查，由训练时的加载器解析。"
                     )
                 else:
                     for msg in pv_errors:
                         st.error(msg)
                     if not pv_errors:
-                        st.success(
-                            f"体检通过：**{pv_insp.fmt}** 格式，{pv_insp.n_records} 条样本"
-                            f"（SFT 可直接训练）。"
-                        )
+                        if technique in ("dpo", "grpo"):
+                            st.success(
+                                f"体检通过：{pv_insp.n_records} 条样本"
+                                f"（{technique.upper()} 所需字段齐全，可直接训练）。"
+                            )
+                        else:
+                            st.success(
+                                f"体检通过：**{pv_insp.fmt}** 格式，{pv_insp.n_records} 条样本"
+                                f"（SFT 可直接训练）。"
+                            )
                         with st.spinner("正在读取样本预览…"):
                             pv_records, pv_err = load_preview_records(Path(pv_path), limit=3)
                         if pv_err:
@@ -813,6 +872,19 @@ with tab_configure:
             error = _validate_run_name(run_name)
             if not error and technique == "grpo" and not reward_funcs:
                 error = "GRPO 至少需要一个奖励函数。"
+            if not error and technique == "grpo" and (batch_size * grad_accum) % num_generations:
+                error = (
+                    f"「每提示词生成数」（{num_generations}）要能整除实际批大小"
+                    f"（批大小 × 梯度累积 = {batch_size * grad_accum}）。"
+                    f"把生成数改成 {batch_size * grad_accum} 的约数，或调整批大小 / 梯度累积。"
+                )
+            if not error and technique == "grpo" and "llm_judge" in reward_funcs:
+                judge_model = judge_model.strip()
+                if not judge_model:
+                    error = (
+                        "奖励里选了「大模型打分」，但没有填评判模型。"
+                        "在奖励函数下方填一个在线名称或本地路径，或者取消勾选「大模型打分」。"
+                    )
             if not error and register_model and not registry_name.strip():
                 error = "Registry 模型名不能为空（或取消勾选自动注册）。"
             if not error and technique == "dpo" and ref_model != model_name:
@@ -835,6 +907,23 @@ with tab_configure:
             # 数据集预检（SFT）：本地文件在启动前体检——坏路径/坏格式在这里拦下，
             # 而不是让训练子进程下完模型后死在数据加载。HF 数据集名不做本地检查。
             # DPO/GRPO 的数据契约不同（prompt/chosen/rejected 等），不做误导性校验。
+            if technique in ("dpo", "grpo"):
+                from src.data.preflight import check_dataset_for_technique
+
+                reward_fields = tuple(
+                    f
+                    for r, f in _GRPO_REWARD_FIELDS.items()
+                    if technique == "grpo" and r in reward_funcs
+                )
+                contract_errors = check_dataset_for_technique(
+                    dataset, technique, extra_fields=reward_fields
+                )
+                for msg in contract_errors:
+                    st.error(msg)
+                if contract_errors:
+                    st.caption(_RESUBMIT_HINT)
+                    raise _SubmitBlocked()
+
             if technique == "sft":
                 from src.data.preflight import check_dataset_for_sft
 
