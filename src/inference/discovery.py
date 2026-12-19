@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 _MAX_SCAN = 500  # rglob 上限，防病态目录拖垮页面渲染
 
@@ -46,6 +47,26 @@ def _read_adapter_base(cfg_path: Path) -> str | None:
     return str(base) if base else None
 
 
+def read_adapter_base(adapter_dir: Path) -> str:
+    """公开版:adapter 目录里 adapter_config.json 记的底座名;读不到、损坏、没写时为空串。"""
+    return _read_adapter_base(Path(adapter_dir) / "adapter_config.json") or ""
+
+
+def load_merge_source(model_path: Path) -> dict[str, str] | None:
+    """合并产物旁的来源记录 ``merge_source.json``(adapter_dir / base_model);没有或坏了时为 None。"""
+    try:
+        note = json.loads((Path(model_path) / "merge_source.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(note, dict):
+        return None
+    return {
+        key: str(note[key])
+        for key in ("adapter_dir", "base_model")
+        if isinstance(note.get(key), str) and note[key]
+    }
+
+
 def looks_merged(d: Path) -> bool:
     """目录是否是一个自包含的已合并模型（config + 权重、无 adapter 标志）。
 
@@ -57,7 +78,64 @@ def looks_merged(d: Path) -> bool:
     return has_weights and not (d / "adapter_config.json").exists()
 
 
-def discover_chat_models(project_root: Path, limit: int = 30) -> list[ChatModelOption]:
+def has_more_chat_models(project_root: Path, limit: int = 100) -> bool:
+    """本地的可对话模型是否比清单显示的 limit 个还多。
+
+    与 discover_chat_models 同一套扫描上限;数到 limit+1 个就停,不为一句提示多扫。
+    """
+    outputs = project_root / "outputs"
+    if not outputs.is_dir():
+        return False
+    count = 0
+    for _ in outputs.rglob("adapter_config.json"):
+        count += 1
+        if count > limit:
+            return True
+        if count >= _MAX_SCAN:
+            break
+    for _ in discover_merged_models(project_root, limit=limit):
+        count += 1
+        if count > limit:
+            return True
+    return False
+
+
+def _is_merged_dir(path: Path) -> bool:
+    try:
+        return path.is_dir() and looks_merged(path)
+    except OSError:
+        return False
+
+
+def discover_merged_models(project_root: Path, limit: int = 30) -> list[ChatModelOption]:
+    """合并产物,目录 mtime 新→旧,最多 limit 条。与 adapter 分开计数。
+
+    两处会出合并产物:outputs/merged/<run>(「下一步」面板或 merge 脚本)和
+    outputs/merged_<名字>(训练后自动登记)。后者放在 adapter 旁边,跟着 adapter 找。
+    """
+    outputs = project_root / "outputs"
+    candidates: set[Path] = set()
+    merged_root = outputs / "merged"
+    if merged_root.is_dir():
+        candidates.update(merged_root.iterdir())
+    if outputs.is_dir():
+        for n_scanned, cfg_path in enumerate(outputs.rglob("adapter_config.json")):
+            if n_scanned >= _MAX_SCAN:  # 与对话清单同一个上限
+                break
+            try:
+                candidates.update(cfg_path.parent.parent.glob("merged_*"))
+            except OSError:
+                continue
+    found = [
+        ChatModelOption(kind="merged", path=d.resolve(), base_model=None)
+        for d in candidates
+        if _is_merged_dir(d)
+    ]
+    found.sort(key=lambda o: o.path.stat().st_mtime, reverse=True)
+    return found[:limit]
+
+
+def discover_chat_models(project_root: Path, limit: int = 100) -> list[ChatModelOption]:
     """扫描 outputs/ 找可对话模型，按目录 mtime 新→旧排序，最多 limit 条。"""
     outputs = project_root / "outputs"
     options: list[ChatModelOption] = []
@@ -80,14 +158,26 @@ def discover_chat_models(project_root: Path, limit: int = 30) -> list[ChatModelO
             )
         )
 
-    merged_root = outputs / "merged"
-    if merged_root.is_dir():
-        for d in sorted(p for p in merged_root.iterdir() if p.is_dir()):
-            if looks_merged(d):
-                resolved = d.resolve()
-                if resolved not in seen:
-                    seen.add(resolved)
-                    options.append(ChatModelOption(kind="merged", path=resolved, base_model=None))
+    for resolved in (o.path for o in discover_merged_models(project_root, limit=_MAX_SCAN)):
+        if resolved not in seen:
+            seen.add(resolved)
+            options.append(ChatModelOption(kind="merged", path=resolved, base_model=None))
 
-    options.sort(key=lambda o: o.path.stat().st_mtime, reverse=True)
-    return options[:limit]
+    def newest(option: ChatModelOption) -> float:
+        return option.path.stat().st_mtime
+
+    options.sort(key=newest, reverse=True)
+    return _reserve_for_merged(options, limit, newest)
+
+
+def _reserve_for_merged(
+    options: list[ChatModelOption], limit: int, key: Any
+) -> list[ChatModelOption]:
+    """合并产物保底 limit//6 个名额(至少 1 个):否则只要 limit 个更新的 adapter 在,
+    刚合并好的模型在清单里一个都看不到。其余名额仍按新旧排。"""
+    floor = min(sum(o.kind == "merged" for o in options), max(1, limit // 6))
+    top = options[:limit]
+    missing = [o for o in options if o.kind == "merged"][:floor]
+    missing = [o for o in missing if o not in top]
+    kept = sorted(top + missing, key=key, reverse=True)
+    return sorted(kept[: limit - len(missing)] + missing, key=key, reverse=True)

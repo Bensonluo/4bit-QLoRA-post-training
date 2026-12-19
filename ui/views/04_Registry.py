@@ -35,12 +35,17 @@ if source == "公开交付档案":
     render_delivery_archive(Path(__file__).resolve().parents[2])
     st.stop()
 
+# 导入 mlflow 及后面的训练库要好几秒；先把加载提示画出来，页面才不会空白（R267）。
+_loading = st.empty()
+with _loading:
+    st.caption("正在读取注册表…")
 try:
     import mlflow
     from mlflow.tracking import MlflowClient  # noqa: F401  (availability probe)
 
     from ui.queries import fetch_model_versions
 except ImportError:
+    _loading.empty()
     st.error("本页需要 mlflow：`pip install mlflow`")
     st.stop()
 
@@ -59,6 +64,8 @@ if DISPLAY_ONLY:
         st.info("可在上方切换到「公开交付档案」，查看已有训练与交付记录。")
         display_navigation("仍可浏览已有业务任务与历史训练记录。")
         st.stop()
+    finally:
+        _loading.empty()  # 展示环境的几条出口都在下面,提示不能留到出口之后
     if registry_state in {"missing", "missing_registry"}:
         display_navigation("展示环境尚未登记模型权重，可浏览已有的业务任务与历史训练记录。")
         st.stop()
@@ -91,6 +98,7 @@ except Exception as exc:
         st.info("可在上方切换到「公开交付档案」，查看已有训练与交付记录。")
         display_navigation("仍可浏览已有业务任务与历史训练记录。")
         st.stop()
+    _loading.empty()
     # 注册表读取失败（存储目录损坏/权限拒绝等）不得打崩整页（R129）：如实报错 +
     # 家族范式出口；不落回「暂无已注册的模型」空态——读不到 ≠ 没有，诚实红线
     st.error(
@@ -101,18 +109,43 @@ except Exception as exc:
         st.switch_page("views/00_Training_Lab.py")
     st.stop()
 
+# 注册表为空时（R266）：空态说明和出路按钮画在清单上面——读完说明往下看就是清单，
+# 不用往回滚动。所以先占位，清单画完再把说明填进占位处。注册表不空时清单照旧在页首。
+_empty_slot = st.container() if (versions_df.empty and not DISPLAY_ONLY) else None
+
+if not DISPLAY_ONLY:
+    # 这里导入 ui.components.local_merged 会连带导入训练库（src/tracking 包的 eager import），
+    # 本机首次要几秒——加载提示留到它之后再撤。
+    from ui.components.local_merged import render_local_merged
+
+    n_local_merged = render_local_merged() or 0
+else:
+    n_local_merged = 0
+_loading.empty()
+
 if versions_df.empty:
     if DISPLAY_ONLY:
         display_navigation("展示环境尚未登记模型权重，可浏览已有的业务任务与历史训练记录。")
         st.stop()
-    st.info(
-        "暂无已注册的模型。最省事的路：去「训练实验室」页，在配置页展开「高级参数」→"
-        "「模型注册表」区勾选「训练后自动注册」，训练完成后模型会自动登记到这里。"
-        "已训练好的模型也可用命令手动登记：`python scripts/registry_cli.py register`。"
+    from ui.components.local_merged import (
+        empty_registry_message,
+        local_merged_is_open,
+        open_local_merged,
     )
-    # st.stop 封页前给出最后一条出路（R108/R109 空态死端范式）：否则用户只能靠侧栏自救
-    if st.button("🏋️ 去训练实验室", type="primary"):
-        st.switch_page("views/00_Training_Lab.py")
+
+    with _empty_slot:
+        list_open = local_merged_is_open()
+        st.info(empty_registry_message(n_local_merged, list_open))
+        # st.stop 封页前给出最后一条出路（R108/R109 空态死端范式）：否则用户只能靠侧栏自救。
+        # 本机已有合并好的模型时（R264），文案指的那条路是主按钮，训练退为次要出路。
+        if n_local_merged > 0:
+            if not list_open:
+                st.button("📂 展开本地合并清单", type="primary", on_click=open_local_merged)
+            if st.button("🏋️ 去训练实验室"):
+                st.switch_page("views/00_Training_Lab.py")
+        else:
+            if st.button("🏋️ 去训练实验室", type="primary"):
+                st.switch_page("views/00_Training_Lab.py")
     st.stop()
 
 # ── Model selector + KPI cards ──────────────────────────────────

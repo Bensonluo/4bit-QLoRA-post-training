@@ -926,6 +926,28 @@ class TestConflictingAnswerSkip:
         assert conflicting_answer(only, edited, skip=0) == ""
 
 
+class TestLoadMergeSource:
+    def test_reads_the_note_next_to_a_merged_model(self, tmp_path) -> None:
+        from src.inference.discovery import load_merge_source
+
+        (tmp_path / "merge_source.json").write_text(
+            '{"adapter_dir": "/o/sft/run-a", "base_model": "Qwen/Qwen3-1.7B"}', encoding="utf-8"
+        )
+        assert load_merge_source(tmp_path) == {
+            "adapter_dir": "/o/sft/run-a",
+            "base_model": "Qwen/Qwen3-1.7B",
+        }
+
+    def test_missing_or_broken_notes_read_as_none(self, tmp_path) -> None:
+        from src.inference.discovery import load_merge_source
+
+        assert load_merge_source(tmp_path) is None
+        (tmp_path / "merge_source.json").write_text("{not json", encoding="utf-8")
+        assert load_merge_source(tmp_path) is None
+        (tmp_path / "merge_source.json").write_text("[1, 2]", encoding="utf-8")
+        assert load_merge_source(tmp_path) is None
+
+
 class TestReplaceConflicting:
     def test_keeps_the_edited_row_and_drops_other_answers_to_the_same_question(
         self, tmp_path
@@ -1014,3 +1036,164 @@ class TestSavedTrialOrder:
             ("20261219-100000", 2, "batch-trial-20261219-100000-2.csv"),
             ("20261219-100000", 1, "batch-trial-20261219-100000.csv"),
         ]
+
+
+class TestReadAdapterBase:
+    """公开的底座读取器(R248):合并、交接都走同一个,不再引用私有函数。"""
+
+    def test_reads_the_base_from_the_adapter_dir(self, tmp_path: Path) -> None:
+        from src.inference.discovery import read_adapter_base
+
+        (tmp_path / "adapter_config.json").write_text(
+            '{"base_model_name_or_path": "Qwen/Qwen3-1.7B"}', encoding="utf-8"
+        )
+        assert read_adapter_base(tmp_path) == "Qwen/Qwen3-1.7B"
+
+    def test_missing_or_broken_config_is_an_empty_string(self, tmp_path: Path) -> None:
+        from src.inference.discovery import read_adapter_base
+
+        assert read_adapter_base(tmp_path) == ""
+        (tmp_path / "adapter_config.json").write_text("{oops", encoding="utf-8")
+        assert read_adapter_base(tmp_path) == ""
+
+
+class TestDiscoverMergedModels:
+    """合并产物单独一问(R250):对话页的清单上限 30 条是 adapter 和合并产物共用的,
+    adapter 一多合并产物就排不进清单,Registry 页的本地合并清单因此可能漏项。"""
+
+    @staticmethod
+    def _outputs(root: Path, n_adapters: int, n_merged: int) -> None:
+        for i in range(n_adapters):
+            d = root / "outputs" / f"run-{i}"
+            d.mkdir(parents=True)
+            (d / "adapter_config.json").write_text("{}", encoding="utf-8")
+        for i in range(n_merged):
+            d = root / "outputs" / "merged" / f"m-{i}"
+            d.mkdir(parents=True)
+            (d / "config.json").write_text("{}", encoding="utf-8")
+            (d / "model.safetensors").write_bytes(b"x")
+
+    def test_merged_models_are_not_starved_by_many_adapters(self, tmp_path: Path) -> None:
+        from src.inference.discovery import discover_merged_models
+
+        self._outputs(tmp_path, n_adapters=40, n_merged=3)
+        names = sorted(o.path.name for o in discover_merged_models(tmp_path))
+        assert names == ["m-0", "m-1", "m-2"]
+
+    def test_limit_is_honoured_and_newest_comes_first(self, tmp_path: Path) -> None:
+        from src.inference.discovery import discover_merged_models
+
+        self._outputs(tmp_path, n_adapters=0, n_merged=4)
+        for i in range(4):  # m-0 最旧 … m-3 最新
+            os.utime(tmp_path / "outputs" / "merged" / f"m-{i}", (100 + i, 100 + i))
+        found = [o.path.name for o in discover_merged_models(tmp_path, limit=2)]
+        assert found == ["m-3", "m-2"]
+
+
+class TestChatListKeepsSomeMergedModels:
+    """对话页清单的保底(R254):adapter 和合并产物合并排序取前 30 时,只要有 30 个
+    更新的 adapter,合并产物就一个都不剩。给合并产物保底 5 个名额(上限的六分之一,
+    至少 1 个),其余名额仍按新旧排。"""
+
+    @staticmethod
+    def _outputs(root: Path, n_adapters: int, n_merged: int) -> None:
+        for i in range(n_adapters):
+            d = root / "outputs" / f"run-{i:03d}"
+            d.mkdir(parents=True)
+            (d / "adapter_config.json").write_text("{}", encoding="utf-8")
+            os.utime(d, (1000 + i, 1000 + i))  # 全部比合并产物新
+        for i in range(n_merged):
+            d = root / "outputs" / "merged" / f"m-{i}"
+            d.mkdir(parents=True)
+            (d / "config.json").write_text("{}", encoding="utf-8")
+            (d / "model.safetensors").write_bytes(b"x")
+            os.utime(d, (100 + i, 100 + i))
+
+    def test_merged_models_survive_thirty_newer_adapters(self, tmp_path: Path) -> None:
+        from src.inference.discovery import discover_chat_models
+
+        self._outputs(tmp_path, n_adapters=40, n_merged=3)
+        found = discover_chat_models(tmp_path, limit=30)  # 上限显式给出:这里钉的是保底规则
+        assert len(found) == 30
+        assert sorted(o.path.name for o in found if o.kind == "merged") == ["m-0", "m-1", "m-2"]
+        assert all(o.path.name != "run-000" for o in found)  # 让位的是最旧的 adapter
+
+    def test_few_merged_models_do_not_shrink_the_list(self, tmp_path: Path) -> None:
+        from src.inference.discovery import discover_chat_models
+
+        self._outputs(tmp_path, n_adapters=40, n_merged=1)
+        found = discover_chat_models(tmp_path, limit=30)
+        assert len(found) == 30
+        assert [o.path.name for o in found if o.kind == "merged"] == ["m-0"]
+
+
+class TestAutoRegisteredMergeDirIsDiscoverable:
+    """训练时自动登记合出来的目录(R256):它叫 `merged_<名字>`,放在 adapter 旁边,
+    不在 outputs/merged/ 下,此前对话页和 Registry 清单都看不到它。"""
+
+    def test_sibling_merged_dir_next_to_an_adapter_is_listed(self, tmp_path: Path) -> None:
+        from src.inference.discovery import discover_chat_models, discover_merged_models
+
+        adapter = tmp_path / "outputs" / "run-x"
+        adapter.mkdir(parents=True)
+        (adapter / "adapter_config.json").write_text("{}", encoding="utf-8")
+        merged = tmp_path / "outputs" / "merged_Auto"
+        merged.mkdir()
+        (merged / "config.json").write_text("{}", encoding="utf-8")
+        (merged / "model.safetensors").write_bytes(b"x")
+
+        assert [o.path for o in discover_merged_models(tmp_path)] == [merged.resolve()]
+        kinds = {o.path.name: o.kind for o in discover_chat_models(tmp_path)}
+        assert kinds["merged_Auto"] == "merged" and kinds["run-x"] == "adapter"
+
+
+class TestMergedDiscoveryScanCap:
+    """合并产物的发现也要有扫描上限(R258):与对话清单同一个 _MAX_SCAN,
+    免得病态目录拖慢 Registry 页。目录遍历顺序不保证,所以只断言「被拦住的数量」。"""
+
+    def test_adapters_beyond_the_cap_are_not_checked_for_siblings(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import src.inference.discovery as discovery
+
+        monkeypatch.setattr(discovery, "_MAX_SCAN", 1)
+        for run in ("run-a", "run-b"):
+            # run-b 的 adapter 嵌在下一层:它的合并目录只有遍历到它自己才找得到
+            d = tmp_path / "outputs" / run
+            if run == "run-b":
+                d = d / "checkpoint-1"
+            d.mkdir(parents=True)
+            (d / "adapter_config.json").write_text("{}", encoding="utf-8")
+            merged = tmp_path / "outputs" / f"merged_{run}_Auto"
+            if run == "run-b":
+                merged = tmp_path / "outputs" / run / f"merged_{run}_Auto"
+            merged.mkdir()
+            (merged / "config.json").write_text("{}", encoding="utf-8")
+            (merged / "model.safetensors").write_bytes(b"x")
+
+        found = [o.path.name for o in discovery.discover_merged_models(tmp_path)]
+        assert len(found) == 1, found
+
+
+class TestHasMoreChatModels:
+    """对话页清单被截断时要说出来(R259):超过上限就提示,不再让旧模型无声消失。"""
+
+    def test_true_only_when_there_are_more_models_than_the_list_shows(self, tmp_path: Path) -> None:
+        from src.inference.discovery import has_more_chat_models
+
+        TestChatListKeepsSomeMergedModels._outputs(tmp_path, n_adapters=30, n_merged=0)
+        assert has_more_chat_models(tmp_path, limit=30) is False
+        TestChatListKeepsSomeMergedModels._outputs(tmp_path / "more", n_adapters=31, n_merged=0)
+        assert has_more_chat_models(tmp_path / "more", limit=30) is True
+
+
+class TestOneDefaultLimit:
+    """清单上限只有一个默认值(R262):对话页曾显式传 100,函数默认却是 30,两处会漂移。"""
+
+    def test_discovery_defaults_match_the_chat_page(self) -> None:
+        import inspect
+
+        from src.inference.discovery import discover_chat_models, has_more_chat_models
+
+        assert inspect.signature(discover_chat_models).parameters["limit"].default == 100
+        assert inspect.signature(has_more_chat_models).parameters["limit"].default == 100

@@ -27,7 +27,11 @@ from src.inference.chat_engine import (
     stream_reply,
     update_correction,
 )
-from src.inference.discovery import ChatModelOption, discover_chat_models
+from src.inference.discovery import (
+    ChatModelOption,
+    discover_chat_models,
+    has_more_chat_models,
+)
 from src.inference.prompt_suggestions import Suggestion
 from ui.components.shell import display_navigation
 from ui.config import PROJECT_ROOT
@@ -87,10 +91,14 @@ def _cached_load(base: str, adapter: str | None) -> tuple[Any, Any]:
 
 # ── 侧栏：选模型 + 生成参数 ────────────────────────────────────
 
-options = discover_chat_models(PROJECT_ROOT)
+# 清单上限(R261):下拉框自带打字搜索(filter_mode 默认 fuzzy),所以敢从 30 放到 100;
+# 上限只为防止病态目录拖慢渲染,不是产品上的硬限制。
+_LIST_LIMIT = 100
+
+options = discover_chat_models(PROJECT_ROOT, limit=_LIST_LIMIT)
 labels = [o.label for o in options] + [CUSTOM]
 
-# 训练页「下一步」按钮带来的路径:按路径预选;对不上(产物已删/不在前 30 项)静默回落默认
+# 训练页「下一步」按钮带来的路径:按路径预选;对不上(产物已删/不在清单里)静默回落默认
 _request = st.session_state.pop("chat_request", None)
 _wanted = next((i for i, o in enumerate(options) if _request and str(o.path) == _request), None)
 
@@ -99,11 +107,19 @@ with st.sidebar:
         "模型",
         labels,
         index=_wanted if _wanted is not None else (0 if options else len(labels) - 1),
-        help="列表来自本机 outputs/ 扫描：🔧 = LoRA adapter（自动读底座名），📦 = 已合并模型",
+        help=(
+            "列表来自本机 outputs/ 扫描：🔧 = LoRA adapter（自动读底座名），"
+            "📦 = 已合并模型。展开后可以直接打字搜索。"
+        ),
     )
     opt: ChatModelOption | None = (
         options[labels.index(choice)] if choice != CUSTOM and choice in labels[:-1] else None
     )
+    if has_more_chat_models(PROJECT_ROOT, limit=_LIST_LIMIT):
+        st.caption(
+            f"本地的模型超过 {_LIST_LIMIT} 个，这里只列出最新的 {_LIST_LIMIT} 个。"
+            "没找到的那个：直接在下拉框里打字搜索；仍没有就选「自定义」，填它的路径加载。"
+        )
 
     base_model = ""
     adapter_path: str | None = None
@@ -273,6 +289,16 @@ with unload_col:
         st.cache_resource.clear()
         st.rerun()
 st.caption(f"已加载：{where}")
+# 合并产物自带全部权重,看不出它是哪次训练来的:合并时留的来源记录在这里写明
+if not loaded_adapter:
+    from src.inference.discovery import load_merge_source
+
+    _source = load_merge_source(Path(str(loaded_base)))
+    if _source:
+        _from = [f"adapter `{Path(_source['adapter_dir']).name}`"]
+        if _source.get("base_model"):
+            _from.append(f"底座 `{_source['base_model']}`")
+        st.caption("这个合并模型由 " + "、".join(_from) + " 合并而来。")
 _protocol = _protocol_cached(Path(loaded_adapter or loaded_base), PROJECT_ROOT)
 _single_turn = _protocol in (LEGACY_PROTOCOL, ANSWER_PROTOCOL)
 st.session_state["chat_single_turn"] = _single_turn
@@ -869,16 +895,14 @@ if _corr_rows:
         )
         if action_button("🏋️ 拿这些补充数据去训练", key="chat_corr_train"):
             # 页内交接(同 Data Wizard → 训练表单的先例):预填数据集字段后跳转
-            from ui.components.training_handoff import adapter_base, corrections_handoff
+            from ui.components.training_handoff import corrections_base, corrections_handoff
 
             st.session_state["dataset_input"] = str(_corr_path)
             st.session_state["corrections_handoff"] = corrections_handoff(
                 _corr_path,
                 len(_corr_rows),
                 str(loaded_adapter or loaded_base),
-                base_model=(
-                    adapter_base(Path(loaded_adapter)) if loaded_adapter else str(loaded_base)
-                ),
+                base_model=corrections_base(loaded_adapter, loaded_base),
             )
             st.switch_page("views/00_Training_Lab.py")
         for _i, _r in enumerate(_corr_shown, start=1):

@@ -88,6 +88,11 @@ def merge_adapter_to_dir(
 
         tokenizer = AutoTokenizer.from_pretrained(adapter_dir)
 
+    # 没显式给底座时,AutoPeft 就是从 adapter_config.json 解析底座的:来源记录里写同一个值
+    from src.inference.discovery import read_adapter_base
+
+    resolved_base = base_model_name or read_adapter_base(Path(adapter_dir)) or None
+
     # Merge adapter weights into the base and drop the PEFT wrapper.
     if isinstance(model, PeftModel):
         console.print("[cyan]Merging adapters...[/cyan]")
@@ -102,7 +107,7 @@ def merge_adapter_to_dir(
     model.save_pretrained(out, safe_serialization=True)
     tokenizer.save_pretrained(out)
 
-    _write_merge_source_note(out, adapter_dir, base_model_name)
+    _write_merge_source_note(out, adapter_dir, resolved_base)
     console.print(f"[green]✓ Merged model saved to: {out}[/green]\n")
     return str(out)
 

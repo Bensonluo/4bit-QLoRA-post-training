@@ -22,9 +22,13 @@ info 指路须写明展开路径,否则又成 R108 05:124 幽灵按钮);(b) 已�
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
+from streamlit.testing.v1 import AppTest
+
+import ui.queries
 
 pytest.importorskip("streamlit")
 pytest.importorskip("mlflow")
@@ -42,14 +46,17 @@ def _nav_to_registry_empty(monkeypatch):
     """入口锚定导航到 04 页空态:app.py 真实根先跑(不对其内容断言),
     跑完再打桩 ui.queries.fetch_model_versions→空 DF,switch 进 04 时
     页模块运行时导入读到已替换属性。"""
-    from streamlit.testing.v1 import AppTest
-
     import ui.queries
 
     at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
     at.run()
     assert not at.exception, [e.message for e in at.exception]
     monkeypatch.setattr(ui.queries, "fetch_model_versions", lambda *a, **k: pd.DataFrame())
+    # R263 起空态文案取决于「本机有没有合并好的模型」;本机真实 outputs/ 因机器而异,
+    # 这里钉的是「没有合并模型」那条分支,把它固定下来,测试才不依赖开发机的状态。
+    import ui.components.local_merged as local_merged
+
+    monkeypatch.setattr(local_merged, "discover_merged_models", lambda *a, **k: [])
     return at.switch_page("views/04_Registry.py").run()
 
 
@@ -150,3 +157,88 @@ def test_registry_corrupt_store_shows_error_not_crash(monkeypatch):
     assert not any("暂无已注册的模型" in i.value for i in at.info), (
         "读不到 ≠ 没有,不得渲染失实空态文案"
     )
+
+
+def _nav_to_registry_with_local_merged(monkeypatch, tmp_path):
+    """本机有一个合并好的模型、注册表为空——R264 起这条分支的主按钮是「展开清单」，
+    不再是「去训练实验室」。"""
+    import ui.components.local_merged as local_merged
+
+    merged_dir = tmp_path / "outputs" / "merged" / "run-a"
+    merged_dir.mkdir(parents=True)
+    fake = SimpleNamespace(path=merged_dir)
+    monkeypatch.setattr(local_merged, "discover_merged_models", lambda *a, **k: [fake])
+    at = AppTest.from_file(str(UI / "app.py"), default_timeout=60)
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    monkeypatch.setattr(ui.queries, "fetch_model_versions", lambda *a, **k: pd.DataFrame())
+    return at.switch_page("views/04_Registry.py").run()
+
+
+def test_empty_registry_with_local_models_makes_opening_the_list_the_primary_action(
+    monkeypatch, tmp_path
+):
+    """文案说「展开上面的清单」，主按钮就得做这件事；训练那条路保留为次要按钮。"""
+    at = _nav_to_registry_with_local_merged(monkeypatch, tmp_path)
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("注册表里还没有模型" in i.value for i in at.info)
+    open_btn = next(b for b in at.button if b.label == "📂 展开本地合并清单")
+    assert open_btn.proto.type == "primary", "展开清单必须是主按钮"
+    train_btn = next(b for b in at.button if b.label == "🏋️ 去训练实验室")
+    assert train_btn.proto.type != "primary", "有现成模型可登记时，训练退为次要出路"
+
+
+def test_open_list_button_opens_the_expander(monkeypatch, tmp_path):
+    at = _nav_to_registry_with_local_merged(monkeypatch, tmp_path)
+    next(b for b in at.button if b.label == "📂 展开本地合并清单").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    exp = next(e for e in at.expander if "本地已合并的模型" in e.label)
+    assert exp.proto.expanded, "点完按钮清单必须是展开的"
+
+
+def test_once_the_list_is_open_the_open_button_goes_away(monkeypatch, tmp_path):
+    """清单已经展开时不再显示「展开清单」；文案也不再说「展开上面的」。"""
+    at = _nav_to_registry_with_local_merged(monkeypatch, tmp_path)
+    next(b for b in at.button if b.label == "📂 展开本地合并清单").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any(b.label == "📂 展开本地合并清单" for b in at.button)
+    info = next(i for i in at.info if "注册表里还没有模型" in i.value)
+    assert "展开上面的" not in info.value
+    assert any(b.label == "🏋️ 去训练实验室" for b in at.button), "训练出路要保留"
+
+
+def _positions(at):
+    """空态说明块、清单在页面主区域里的先后次序（AppTest 按渲染顺序编号）。
+
+    说明和按钮填在同一个占位容器里,所以在主区域里是一个 Block。
+    """
+    main = at.main.children
+    info_pos = next(
+        k
+        for k, v in main.items()
+        if type(v).__name__ == "Block"
+        and any(type(c).__name__ == "Info" for c in v.children.values())
+    )
+    expander_pos = next(
+        k
+        for k, v in main.items()
+        if type(v).__name__ == "Expander" and "本地已合并的模型" in v.label
+    )
+    return {"info": info_pos, "expander": expander_pos}
+
+
+def test_empty_state_comes_before_the_list_so_nothing_needs_scrolling_back(monkeypatch, tmp_path):
+    """文案和按钮画在清单上面：读完文案往下看就是清单，不用往回滚。"""
+    at = _nav_to_registry_with_local_merged(monkeypatch, tmp_path)
+    assert not at.exception, [e.message for e in at.exception]
+    pos = _positions(at)
+    assert pos["info"] < pos["expander"], "空态说明要在清单之前"
+
+
+def test_registry_page_says_it_is_loading_before_the_slow_imports():
+    """本页导入 mlflow（及其依赖）要好几秒；加载提示要画在这些导入之前才看得见。"""
+    source = _source(PAGE_REG)
+    loading_pos = source.find("正在读取注册表")
+    import_pos = source.find("    import mlflow\n")
+    assert loading_pos != -1, "加载提示必须在场"
+    assert import_pos != -1 and loading_pos < import_pos, "加载提示要画在导入 mlflow 之前"

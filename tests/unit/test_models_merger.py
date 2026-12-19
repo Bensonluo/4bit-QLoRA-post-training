@@ -415,10 +415,31 @@ def test_merge_writes_a_source_note(
     import json
 
     merged = MagicMock()
-    mock_auto_peft.from_pretrained.return_value = _fake_peft(merged=merged)
+    loaded = _fake_peft(merged=merged)
+    mock_auto_peft.from_pretrained.return_value = loaded
     adapter_dir, out_dir = str(tmp_path / "adapter"), str(tmp_path / "merged")
+    Path(adapter_dir).mkdir()
+    (Path(adapter_dir) / "adapter_config.json").write_text(
+        '{"base_model_name_or_path": "Qwen/Qwen3-1.7B", "r": 8}', encoding="utf-8"
+    )
 
     merge_adapter_to_dir(adapter_dir, out_dir)
 
     note = json.loads((Path(out_dir) / "merge_source.json").read_text(encoding="utf-8"))
     assert note["adapter_dir"] == str(Path(adapter_dir).resolve())
+    # 没有显式给底座时,记下 adapter 配置里解析出来的那个,而不是留空
+    assert note["base_model"] == "Qwen/Qwen3-1.7B"
+
+
+@patch("transformers.AutoTokenizer")
+@patch("peft.AutoPeftModelForCausalLM")
+def test_source_note_leaves_base_empty_when_the_adapter_config_has_none(
+    mock_auto_peft: MagicMock, mock_tok_cls: MagicMock, tmp_path: Any
+) -> None:
+    import json
+
+    mock_auto_peft.from_pretrained.return_value = _fake_peft(merged=MagicMock())
+    out_dir = tmp_path / "merged"
+    merge_adapter_to_dir(str(tmp_path / "adapter"), str(out_dir))
+    note = json.loads((out_dir / "merge_source.json").read_text(encoding="utf-8"))
+    assert note["base_model"] is None

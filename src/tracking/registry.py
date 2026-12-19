@@ -17,6 +17,8 @@ already logged the training params (model config, hyperparams) and metrics
 
 from __future__ import annotations
 
+import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -136,6 +138,8 @@ def register_trained_model(
             console.print(f"[green]✓ Now in {stage}[/green]")
 
         version_info["model_dir"] = model_dir
+        if logging_config.merge_before_register:
+            _write_registry_note(Path(model_dir), version_info)
         console.print(
             f"\n[bold green]✓ Model registered: {version_info['name']} "
             f"v{version_info['version']} ({version_info['current_stage']})[/bold green]\n"
@@ -219,6 +223,7 @@ def register_merged_model(
             info["current_stage"] = stage
     finally:
         tracker.end_run()
+    _write_registry_note(model_path, info)
     console.print(
         f"[green]✓ Registered {info['name']} v{info['version']} "
         f"({info.get('current_stage', 'None')})[/green]\n"
@@ -227,8 +232,43 @@ def register_merged_model(
 
 
 def _resolve_merged_dir(adapter_dir: str, registry_name: str) -> str:
-    """Compute a clean sibling directory for the merged model output."""
-    from pathlib import Path
+    """Compute a clean sibling directory for the merged model output.
 
-    parent = Path(adapter_dir).resolve().parent
-    return str(parent / f"merged_{registry_name}")
+    目录名带上 run 的名字:登记名相同时(同一个模型反复训练),两次合出来的模型
+    各占各的目录,后一次不会覆盖前一次。
+    """
+    run_name = Path(adapter_dir).resolve().name
+    return str(Path(adapter_dir).resolve().parent / f"merged_{run_name}_{registry_name}")
+
+
+REGISTRY_NOTE = "registry_note.json"
+
+
+def _write_registry_note(model_path: Path, info: dict[str, Any]) -> None:
+    """登记成功后在模型目录旁记下登记成了哪个名字、哪个版本;写不进去不影响登记结果。"""
+    try:
+        model_path.joinpath(REGISTRY_NOTE).write_text(
+            json.dumps(
+                {
+                    "name": info["name"],
+                    "version": info["version"],
+                    "stage": info.get("current_stage") or "None",
+                    "registered_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        console.print(f"[yellow]登记便签未写入: {exc}[/yellow]")
+
+
+def load_registry_note(model_path: Path) -> dict[str, Any] | None:
+    """读登记便签;没有、损坏、字段不全时返回 None。只说明「上次登记成了什么」,不代表该版本现在还在。"""
+    try:
+        note = json.loads(model_path.joinpath(REGISTRY_NOTE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(note, dict) or not note.get("name") or not note.get("version"):
+        return None
+    return note

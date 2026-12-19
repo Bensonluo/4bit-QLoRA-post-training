@@ -1007,6 +1007,27 @@ def test_added_training_rows_can_be_sent_to_the_training_page(tmp_path, monkeypa
     )
 
 
+def test_a_merged_model_says_which_adapter_it_was_merged_from(tmp_path, monkeypatch):
+    """合并产物带着来源记录时,对话页写明它是哪次训练的哪个 adapter 合并来的。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    merged = tmp_path / "outputs" / "merged" / "release-1"
+    merged.mkdir(parents=True)
+    (merged / "config.json").write_text("{}", encoding="utf-8")
+    (merged / "model.safetensors").write_bytes(b"x")
+    at = _nav_to_chat(tmp_path, monkeypatch, str(merged))
+    assert not any("合并而来" in c.value for c in at.caption), "没有来源记录时不编"
+    (merged / "merge_source.json").write_text(
+        '{"adapter_dir": "/elsewhere/sft/run-a", "base_model": "Qwen/Qwen3-1.7B"}',
+        encoding="utf-8",
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(merged))
+    assert not at.exception, [e.message for e in at.exception]
+    note = next(c.value for c in at.caption if "合并而来" in c.value)
+    assert "run-a" in note and "Qwen/Qwen3-1.7B" in note
+
+
 def test_an_added_training_row_can_be_corrected_in_place(tmp_path, monkeypatch):
     """补错了的训练数据可以在页面上直接改答案,不用删了重补。"""
     import src.inference.chat_engine as chat_engine
@@ -1064,3 +1085,31 @@ def test_added_training_rows_can_be_seen_and_removed(tmp_path, monkeypatch):
     assert not at.exception, [e.message for e in at.exception]
     assert not any("已补的训练数据" in e.label for e in at.expander)
     assert not (tmp_path / "outputs" / "corrections" / "run-x.json").exists()
+
+
+def test_chat_page_says_when_the_model_list_is_cut(tmp_path, monkeypatch):
+    """本地模型超过清单上限时说明「只列出最新的 30 个」,并指出找不到时的出路。"""
+    for i in range(101):  # 清单上限 100(R261):下拉框本身支持打字搜索,所以敢多列
+        _model(tmp_path, f"run-{i:03d}")
+    at = _nav_to_chat(tmp_path, monkeypatch, None)
+    assert not at.exception, [e.message for e in at.exception]
+    notice = next(c.value for c in at.caption if "只列出最新的" in c.value)
+    assert "100" in notice and "打字搜索" in notice and "路径" in notice
+
+
+def test_chat_page_lists_up_to_a_hundred_models_without_a_notice(tmp_path, monkeypatch):
+    for i in range(60):
+        _model(tmp_path, f"run-{i:03d}")
+    at = _nav_to_chat(tmp_path, monkeypatch, None)
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("只列出最新的" in c.value for c in at.caption)
+
+
+def test_model_picker_says_it_can_be_typed_into():
+    """下拉框能打字搜索,但界面上看不出来:在控件说明里说一句。"""
+    import re
+
+    source = (UI / "views" / "06_Chat.py").read_text(encoding="utf-8")
+    helps = re.findall(r"help=\((.*?)\),\n", source, flags=re.DOTALL)
+    picker = next(h for h in helps if "outputs/ 扫描" in h)
+    assert "打字搜索" in picker, picker

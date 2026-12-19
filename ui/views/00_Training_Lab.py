@@ -30,16 +30,22 @@ logger = logging.getLogger("qlora")
 st.set_page_config(page_title="训练实验室", page_icon="🏋️", layout="wide")
 
 
+_RESUBMIT_HINT = "表单里的改动要点「开始训练」才生效；改好后请再点一次，这条红框才会更新。"
+
+
 def _validate_run_name(name: str) -> str | None:
     """Return error message if run_name is unsafe for filesystem use."""
     if not name:
-        return "Run name cannot be empty."
+        return "运行名不能为空。填一个名字，例如 `my-first-run`。"
     if len(name) > 128:
-        return "Run name too long (max 128 characters)."
+        return f"运行名太长（现在 {len(name)} 个字符，最多 128 个）。改短一些。"
     if name.startswith((".", "-")):
-        return "Run name cannot start with '.' or '-'."
+        return f"运行名不能以「.」或「-」开头（现在是「{name}」）。换一个开头，例如 `run-{name.lstrip('.-') or '1'}`。"
     if not re.fullmatch(r"[a-zA-Z0-9_\-]+", name):
-        return "Run name may only contain letters, digits, underscores, and hyphens."
+        return (
+            f"运行名只能用英文字母、数字、下划线和短横线（现在是「{name}」）。"
+            "中文、空格和其他符号都不能用；换个名字，例如 `run-001`。"
+        )
     return None
 
 
@@ -206,13 +212,29 @@ def _render_next_steps(run_id: str, info: dict) -> None:
                 merged_dir = f"outputs/merged/{run_id}"
                 merged_path = PROJECT_ROOT / merged_dir
                 st.markdown("**合并导出 / 注册**")
-                from src.inference.discovery import looks_merged
+                from src.inference.discovery import load_merge_source, looks_merged
+                from src.tracking.registry import load_registry_note
 
                 if looks_merged(merged_path):
                     st.success(
                         f"已合并：`{merged_dir}` —— 到「模型试用」页选 📦 `{run_id}` 直接对话，"
                         f"或用下方命令注册进 Registry。"
                     )
+                    source = load_merge_source(merged_path)
+                    if source:
+                        st.caption(
+                            f"合并来源：adapter `{source.get('adapter_dir', '未知')}`、"
+                            f"底座 `{source.get('base_model', '未知')}`。"
+                        )
+                    else:
+                        st.caption("这个合并模型没有来源记录（较早合并的目录不写来源）。")
+                    registered = load_registry_note(merged_path)
+                    if registered:
+                        st.caption(
+                            f"登记过：{registered['name']} v{registered['version']}"
+                            f"（{registered.get('registered_at', '时间未知')}）。"
+                            "再登记会新增一个版本。"
+                        )
                     if st.button(
                         "💬 去模型试用", key=f"chat_{run_id}_merged", disabled=DISPLAY_ONLY
                     ):
@@ -763,6 +785,7 @@ with tab_configure:
             error = "Registry 模型名不能为空（或取消勾选自动注册）。"
         if error:
             st.error(error)
+            st.caption(_RESUBMIT_HINT)
             st.stop()
 
         # 数据集预检（SFT）：本地文件在启动前体检——坏路径/坏格式在这里拦下，
@@ -776,6 +799,7 @@ with tab_configure:
             if ds_errors:
                 for msg in ds_errors:
                     st.error(msg)
+                st.caption(_RESUBMIT_HINT)
                 st.stop()
             if ds_insp is not None:
                 st.toast(f"数据集体检通过：{ds_insp.fmt} 格式，{ds_insp.n_records} 条样本")
@@ -798,6 +822,7 @@ with tab_configure:
             st.info("切换到**训练动态**标签页查看进度。")
         except Exception as e:
             st.error(f"启动失败：{e}")
+            st.caption(_RESUBMIT_HINT)
 
 
 # ── Activity Tab ────────────────────────────────────────────────

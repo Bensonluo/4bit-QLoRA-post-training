@@ -122,7 +122,7 @@ class TestRegistrationFlow:
 
         mock_merge.assert_called_once()
         merge_kwargs = mock_merge.call_args.kwargs
-        expected = str(tmp_path / "run-1" / "merged_Qwen2.5-1.5B-QLoRA")
+        expected = str(tmp_path / "run-1" / "merged_adapter_Qwen2.5-1.5B-QLoRA")
         assert merge_kwargs["adapter_dir"] == adapter_dir
         assert merge_kwargs["output_dir"] == expected
         assert result is not None
@@ -163,4 +163,11 @@ class TestRegistrationFlow:
 
 class TestResolveMergedDir:
     def test_sibling_directory(self) -> None:
-        assert _resolve_merged_dir("/a/b/adapter", "My-Model") == "/a/b/merged_My-Model"
+        assert _resolve_merged_dir("/a/b/adapter", "My-Model") == "/a/b/merged_adapter_My-Model"
+
+    def test_two_runs_with_the_same_registry_name_get_separate_dirs(self) -> None:
+        """同名再训练不能覆盖上一次合出来的模型(R257):目录名带上 run 的名字。"""
+        first = _resolve_merged_dir("/a/b/run-001", "My-Model")
+        second = _resolve_merged_dir("/a/b/run-002", "My-Model")
+        assert first == "/a/b/merged_run-001_My-Model"
+        assert first != second

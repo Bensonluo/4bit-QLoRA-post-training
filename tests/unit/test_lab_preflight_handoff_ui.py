@@ -189,6 +189,25 @@ def test_corrections_handoff_note_says_it_is_a_fresh_run_and_flags_few_rows():
     assert "行数很少" in few and "3 行" in few
 
 
+def test_corrections_base_follows_the_model_that_answered(tmp_path):
+    """被纠正的是 adapter → 它的底座;是合并模型 → 来源记录里的底座;都没有 → 空串。"""
+    from ui.components.training_handoff import corrections_base
+
+    adapter = tmp_path / "sft" / "run-a"
+    adapter.mkdir(parents=True)
+    (adapter / "adapter_config.json").write_text(
+        '{"base_model_name_or_path": "Qwen/Qwen3-1.7B"}', encoding="utf-8"
+    )
+    assert corrections_base(str(adapter), "") == "Qwen/Qwen3-1.7B"
+    merged = tmp_path / "merged" / "release-1"
+    merged.mkdir(parents=True)
+    assert corrections_base(None, str(merged)) == "", "没有来源记录时不拿目录名当底座"
+    (merged / "merge_source.json").write_text(
+        '{"adapter_dir": "/o/sft/run-a", "base_model": "Qwen/Qwen3-1.7B"}', encoding="utf-8"
+    )
+    assert corrections_base(None, str(merged)) == "Qwen/Qwen3-1.7B"
+
+
 def test_corrections_handoff_from_the_chat_page_prefills_the_dataset(monkeypatch):
     """对话页「拿这些补充数据去训练」(R241):训练页写出横幅、数据集字段预填;横幅只出现一次。"""
     from streamlit.testing.v1 import AppTest

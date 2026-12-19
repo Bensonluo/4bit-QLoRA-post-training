@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -15,15 +14,26 @@ SOURCE_CHAT_CORRECTIONS = "chat_corrections"
 
 
 def adapter_base(adapter_dir: Path | None) -> str:
-    """adapter 目录的 ``adapter_config.json`` 里记的底座名;读不到、不是 JSON、没写时为空串。"""
+    """adapter 目录里记的底座名;读不到时为空串(与合并导出用同一个读取器)。"""
     if not adapter_dir:
         return ""
-    try:
-        config = json.loads((Path(adapter_dir) / "adapter_config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    from src.inference.discovery import read_adapter_base
+
+    return read_adapter_base(Path(adapter_dir))
+
+
+def corrections_base(loaded_adapter: str | None, loaded_base: str | None) -> str:
+    """被纠正的模型的底座:adapter 看它的配置;合并模型看来源记录;都读不到时为空串。
+
+    合并模型的目录名不当底座——它不在训练表单的可选项里,带过去也选不中。
+    """
+    if loaded_adapter:
+        return adapter_base(Path(loaded_adapter))
+    if not loaded_base:
         return ""
-    base = config.get("base_model_name_or_path") if isinstance(config, dict) else None
-    return base if isinstance(base, str) else ""
+    from src.inference.discovery import load_merge_source
+
+    return (load_merge_source(Path(loaded_base)) or {}).get("base_model", "")
 
 
 # 少于这么多行时,交接说明里另加一句提醒(数值是经验线,不是算出来的)
