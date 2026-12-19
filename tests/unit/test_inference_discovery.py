@@ -611,3 +611,293 @@ class TestCompareSavedTrials:
 
         assert [t["输入"] for t in table] == ["题0"]
         assert summary == "完全一致：甲 1 / 1，乙 0 / 0（只算各自写了期望的题）"
+
+
+class TestCompareTrialsDiffColumn:
+    def test_marks_rows_whose_outputs_differ(self, tmp_path) -> None:
+        from src.inference.chat_engine import compare_trials, load_saved_trial, save_batch_csv
+
+        a = save_batch_csv(
+            tmp_path,
+            _trial_csv(["L8", "L9", "x"], ["L8", "L6", None]),
+            now=lambda: "20261219-014000",
+        )
+        b = save_batch_csv(
+            tmp_path,
+            _trial_csv(["L8", "L6", "x"], ["L8", "L6", None]),
+            now=lambda: "20261219-015000",
+        )
+        rows_a, _ = load_saved_trial(a)
+        rows_b, _ = load_saved_trial(b)
+
+        table, _ = compare_trials(rows_a, rows_b)
+
+        assert [t["两边一样吗"] for t in table] == ["一样", "不一样", "一样"]
+
+    def test_a_row_missing_on_one_side_counts_as_different(self, tmp_path) -> None:
+        from src.inference.chat_engine import compare_trials, load_saved_trial, save_batch_csv
+
+        a = save_batch_csv(tmp_path, _trial_csv(["a"], ["a"]), now=lambda: "20261219-014000")
+        rows_a, _ = load_saved_trial(a)
+
+        table, _ = compare_trials(rows_a, [])
+
+        assert [t["两边一样吗"] for t in table] == ["不一样"]
+
+
+def test_table_to_csv_keeps_whatever_columns_the_table_has() -> None:
+    import csv
+    import io
+
+    from src.inference.chat_engine import table_to_csv
+
+    rows = list(
+        csv.reader(
+            io.StringIO(
+                table_to_csv(
+                    [{"输入": "甲", "甲 输出": "L8", "两边一样吗": "一样"}],
+                    {"甲": "run-a", "乙": "run-b"},
+                )
+            )
+        )
+    )
+    assert rows == [
+        ["甲", "乙", "输入", "甲 输出", "两边一样吗"],
+        ["run-a", "run-b", "甲", "L8", "一样"],
+    ]
+
+
+class TestWrongRowsSheet:
+    def test_only_wrong_rows_with_a_blank_column_for_the_answer(self) -> None:
+        import csv
+        import io
+
+        from src.inference.chat_engine import wrong_rows_sheet
+
+        rows = [
+            {"输入": "甲", "模型输出": "L8", "_expected": "L8", "对得上吗": "✅ 一致"},
+            {"输入": "乙", "模型输出": "L9", "_expected": "L6", "对得上吗": "❌ 不一致"},
+            {
+                "输入": "丙",
+                "模型输出": "答案是 L8。",
+                "_expected": "L8",
+                "对得上吗": "⚠️ 包含期望答案，但不完全一致",
+            },
+            {"输入": "丁", "模型输出": "x", "_expected": None, "对得上吗": "（没写期望）"},
+        ]
+        table = list(csv.reader(io.StringIO(wrong_rows_sheet(rows))))
+        assert table == [
+            ["输入", "模型现在的输出", "期望答案（如有）", "正确答案（请填写）"],
+            ["乙", "L9", "L6", ""],
+            ["丙", "答案是 L8。", "L8", ""],
+        ]
+
+    def test_model_and_time_columns_appear_only_when_a_row_has_them(self) -> None:
+        import csv
+        import io
+
+        from src.inference.chat_engine import wrong_rows_sheet
+
+        # 对话里记下的题用的是「模型现在的输出」这一列名(没有「模型输出」)
+        plain = {"输入": "乙", "模型现在的输出": "L9", "_expected": "L6", "对得上吗": "❌ 不一致"}
+        with_meta = plain | {"模型": "run-b", "记下时间": "2026-12-19 16:02"}
+        table = list(csv.reader(io.StringIO(wrong_rows_sheet([with_meta, plain]))))
+        assert [r[1] for r in table[1:]] == ["L9", "L9"]
+        assert table[0] == [
+            "输入",
+            "模型现在的输出",
+            "期望答案（如有）",
+            "正确答案（请填写）",
+            "模型",
+            "记下时间",
+        ]
+        assert table[1][-2:] == ["run-b", "2026-12-19 16:02"] and table[2][-2:] == ["", ""]
+        assert wrong_rows_sheet([plain]).splitlines()[0].endswith("正确答案（请填写）")
+
+    def test_header_only_when_nothing_is_wrong(self) -> None:
+        from src.inference.chat_engine import wrong_rows_sheet
+
+        rows = [{"输入": "甲", "模型输出": "L8", "_expected": "L8", "对得上吗": "✅ 一致"}]
+        assert wrong_rows_sheet(rows).count("\r\n") == 1
+
+
+class TestGradeRow:
+    def test_ignores_outer_spaces_case_and_sentence_end_punctuation(self) -> None:
+        from src.inference.chat_engine import grade_row
+
+        for output, expected in [
+            (" L8 ", "L8"),
+            ("l8", "L8"),
+            ("L8。", "L8"),
+            ("L8!", "L8"),
+            ("Air Waybill", "air  waybill"),
+            ("L8；", "L8"),
+        ]:
+            assert grade_row(output, expected) == "✅ 一致", (output, expected)
+
+    def test_keeps_the_other_levels(self) -> None:
+        from src.inference.chat_engine import grade_row
+
+        assert grade_row("答案是 L8", "L8") == "⚠️ 包含期望答案，但不完全一致"
+        assert grade_row("L9", "L6") == "❌ 不一致"
+        assert grade_row("x", None) == "（没写期望）"
+
+
+class TestNotedWrongStore:
+    def _note(self, ask: str, reply: str) -> dict:
+        return {
+            "输入": ask,
+            "模型现在的输出": reply,
+            "_expected": None,
+            "对得上吗": "❌ 不一致",
+            "_note_key": 3,
+        }
+
+    def test_each_note_keeps_its_own_time_and_model(self, tmp_path) -> None:
+        from src.inference.chat_engine import load_noted_wrong, save_noted_wrong
+
+        first = self._note("a", "b") | {"_noted_at": "20261219-100000", "_模型": "run-a"}
+        save_noted_wrong(tmp_path, [first], now=lambda: "t-ignored")
+        save_noted_wrong(
+            tmp_path, [first, self._note("c", "d") | {"_模型": "run-b"}], now=lambda: "t2"
+        )
+        assert load_noted_wrong(tmp_path) == [
+            {
+                "输入": "a",
+                "模型现在的输出": "b",
+                "_expected": None,
+                "对得上吗": "❌ 不一致",
+                "_noted_at": "20261219-100000",
+                "_模型": "run-a",
+                "_指令": "",
+                "_输入": "",
+            },
+            {
+                "输入": "c",
+                "模型现在的输出": "d",
+                "_expected": None,
+                "对得上吗": "❌ 不一致",
+                "_noted_at": "t2",
+                "_模型": "run-b",
+                "_指令": "",
+                "_输入": "",
+            },
+        ]
+
+    def test_empty_list_clears_the_store(self, tmp_path) -> None:
+        from src.inference.chat_engine import load_noted_wrong, save_noted_wrong
+
+        save_noted_wrong(tmp_path, [self._note("a", "b")])
+        save_noted_wrong(tmp_path, [])
+        assert load_noted_wrong(tmp_path) == []
+
+    def test_missing_or_broken_store_reads_as_empty(self, tmp_path) -> None:
+        from src.inference.chat_engine import load_noted_wrong, save_noted_wrong
+
+        assert load_noted_wrong(tmp_path) == []
+        save_noted_wrong(tmp_path, [self._note("a", "b")])
+        (tmp_path / "outputs" / "trials" / "noted-wrong.json").write_text("{not json", "utf-8")
+        assert load_noted_wrong(tmp_path) == []
+
+
+class TestCorrectionsStore:
+    def test_rows_accumulate_in_one_alpaca_file_per_model(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, load_corrections
+
+        path = append_correction(
+            tmp_path,
+            "run-x",
+            {"instruction": "根据 signal 输出 route。", "input": "s", "output": "L6"},
+        )
+        assert path == tmp_path / "outputs" / "corrections" / "run-x.json"
+        append_correction(
+            tmp_path, "run-x", {"instruction": "只输出标准名", "input": "", "output": "甲"}
+        )
+        assert load_corrections(path) == [
+            {"instruction": "根据 signal 输出 route。", "input": "s", "output": "L6"},
+            {"instruction": "只输出标准名", "input": "", "output": "甲"},
+        ]
+
+    def test_unsafe_model_names_become_a_plain_file_name(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction
+
+        path = append_correction(
+            tmp_path, "/a/b/../../evil run", {"instruction": "x", "input": "", "output": "y"}
+        )
+        assert path.parent == tmp_path / "outputs" / "corrections"
+        assert set(path.name) <= set(
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."
+        )
+
+    def test_a_row_without_output_is_rejected(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction
+
+        with pytest.raises(ValueError):
+            append_correction(tmp_path, "run-x", {"instruction": "x", "input": "", "output": "  "})
+        assert not (tmp_path / "outputs" / "corrections").exists()
+
+
+class TestCorrectionsFileName:
+    def test_a_generic_leaf_like_model_is_told_apart_by_its_parent(self, tmp_path) -> None:
+        """训练页的产物都在 …/<训练编号>/model 下:只取末级会全挤进同一个 model.json。"""
+        from src.inference.chat_engine import append_correction
+
+        row = {"instruction": "x", "input": "", "output": "y"}
+        a = append_correction(tmp_path, "/p/outputs/workbench/training/wb-12/model", row)
+        b = append_correction(tmp_path, "/p/outputs/workbench/training/wb-13/model", row)
+        assert a.name == "wb-12-model.json" and b.name == "wb-13-model.json"
+        assert append_correction(tmp_path, "/p/outputs/merged/run-a", row).name == "run-a.json"
+
+    def test_tells_whether_an_identical_row_is_already_there(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, has_correction
+
+        row = {"instruction": "x", "input": "", "output": "y"}
+        path = append_correction(tmp_path, "run-x", row)
+        assert has_correction(path, row)
+        assert not has_correction(path, row | {"output": "z"})
+        assert not has_correction(path, row | {"input": "s"})
+        assert not has_correction(tmp_path / "nope.json", row)
+
+    def test_a_different_answer_for_the_same_question_is_reported(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, conflicting_answer
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "x", "input": "s", "output": "y"}
+        )
+        assert conflicting_answer(path, {"instruction": "x", "input": "s", "output": "y2"}) == "y"
+        assert conflicting_answer(path, {"instruction": "x", "input": "s", "output": "y"}) == ""
+        assert conflicting_answer(path, {"instruction": "x", "input": "", "output": "y2"}) == ""
+        assert (
+            conflicting_answer(
+                tmp_path / "nope.json", {"instruction": "x", "input": "s", "output": "y2"}
+            )
+            == ""
+        )
+
+
+class TestRemoveCorrection:
+    def test_removes_only_the_row_at_that_index(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, load_corrections, remove_correction
+
+        a = append_correction(tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"})
+        append_correction(tmp_path, "run-x", {"instruction": "i", "input": "", "output": "b"})
+        assert remove_correction(a, 0) == [{"instruction": "i", "input": "", "output": "b"}]
+        assert load_corrections(a) == [{"instruction": "i", "input": "", "output": "b"}]
+
+    def test_an_index_out_of_range_changes_nothing(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, remove_correction
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        assert remove_correction(path, 5) == [{"instruction": "i", "input": "", "output": "a"}]
+        assert not remove_correction(tmp_path / "nope.json", 0)
+
+    def test_removing_the_last_row_takes_the_file_away(self, tmp_path) -> None:
+        from src.inference.chat_engine import append_correction, remove_correction
+
+        path = append_correction(
+            tmp_path, "run-x", {"instruction": "i", "input": "", "output": "a"}
+        )
+        remove_correction(path, 0)
+        assert not path.exists()

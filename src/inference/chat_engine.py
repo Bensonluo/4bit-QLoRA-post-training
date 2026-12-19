@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import csv
+import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
@@ -226,6 +227,88 @@ def rows_to_csv(rows: list[dict[str, Any]], meta: Mapping[str, object] | None = 
     return buffer.getvalue()
 
 
+def table_to_csv(rows: list[dict[str, Any]], meta: Mapping[str, object] | None = None) -> str:
+    """任意结果表转 CSV:列 = 第一行的键(保持顺序),内部字段(下划线开头)不导出。
+
+    ``meta`` 同 ``rows_to_csv``:生成条件放最前面的列,每行都带。
+    """
+    import csv
+    import io
+
+    columns = [k for k in (rows[0] if rows else {}) if not str(k).startswith("_")]
+    conditions = list(meta or {})
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    writer.writerow([*conditions, *columns])
+    for row in rows:
+        cells = [str(meta.get(c, "")) if meta else "" for c in conditions]
+        writer.writerow([*cells, *["" if row.get(c) is None else str(row.get(c)) for c in columns]])
+    return buffer.getvalue()
+
+
+_WRONG_MARKS = ("❌", "⚠️")
+_SHEET_COLUMNS = ("输入", "模型现在的输出", "期望答案（如有）", "正确答案（请填写）")
+_SHEET_OPTIONAL = ("模型", "记下时间")  # 有行带这两项时才加列
+_SAME, _PARTIAL, _DIFFERENT, _UNGRADED = (
+    "✅ 一致",
+    "⚠️ 包含期望答案，但不完全一致",
+    "❌ 不一致",
+    "（没写期望）",
+)
+_EDGE_PUNCT = ".,;:!?。，；：！？、\"'"
+
+
+def _norm_answer(text: str) -> str:
+    """比对前先抹平不影响答案的写法:首尾空白、句末标点、连续空格、大小写。"""
+    return " ".join(text.strip().strip(_EDGE_PUNCT).casefold().split())
+
+
+def grade_row(output: str, expected: str | None) -> str:
+    """给一条输出判级:一致 / 包含但不完全一致 / 不一致 / 没写期望。
+
+    「一致」忽略首尾空格、句末标点和大小写——``L8。`` 与 ``L8`` 算同一答案;
+    「包含」仍然按原文字面比,不给宽松。
+    """
+    if expected is None:
+        return _UNGRADED
+    if _norm_answer(output) == _norm_answer(expected):
+        return _SAME
+    if expected in output:
+        return _PARTIAL
+    return _DIFFERENT
+
+
+def wrong_rows_sheet(rows: list[dict[str, Any]]) -> str:
+    """答错或答得不完全的题,做成交给填写人核对的清单。
+
+    只有「❌ 不一致」「⚠️ 包含期望答案，但不完全一致」的行进清单;末列「正确答案（请填写）」留空,
+    由了解业务的人来填。没写期望的行不进——它们还不知道对错。
+    行里带「模型」「记下时间」时,清单末尾加这两列。
+    """
+    import csv
+    import io
+
+    wrong = [row for row in rows if str(row.get("对得上吗", "")).startswith(_WRONG_MARKS)]
+    buffer = io.StringIO()
+    writer = csv.writer(buffer, lineterminator="\r\n")
+    extra = [k for k in _SHEET_OPTIONAL if any(k in row for row in wrong)]
+    writer.writerow([*_SHEET_COLUMNS, *extra])
+    for row in wrong:
+        expected = row.get("_expected")
+        # 批量试用的行叫「模型输出」,对话里记下的行叫「模型现在的输出」
+        output = row["模型现在的输出"] if "模型现在的输出" in row else row.get("模型输出", "")
+        writer.writerow(
+            [
+                str(row.get("输入", "")),
+                str(output),
+                "" if expected is None else str(expected),
+                "",
+                *[str(row.get(k, "")) for k in extra],
+            ]
+        )
+    return buffer.getvalue()
+
+
 def save_batch_csv(project_root: Path, csv_text: str, now: Callable[[], str] | None = None) -> Path:
     """把一批试用结果存到 ``outputs/trials/batch-trial-<时间>.csv``,返回路径。
 
@@ -328,6 +411,138 @@ def delete_saved_trial(path: Path, project_root: Path) -> bool:
     return True
 
 
+NOTED_WRONG_NOTE = "noted-wrong.json"
+_NOTED_FIELDS = ("输入", "模型现在的输出")
+
+
+def load_noted_wrong(project_root: Path) -> list[dict[str, Any]]:
+    """读回记下的答错题;文件不存在或读不懂时当空的。回复编号不落盘(下次打开时回复已不在)。"""
+    path = Path(project_root) / "outputs" / "trials" / NOTED_WRONG_NOTE
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [
+        {
+            "输入": str(item.get("输入", "")),
+            "模型现在的输出": str(item.get("模型现在的输出", "")),
+            "_expected": None,
+            "对得上吗": "❌ 不一致",
+            "_noted_at": str(item.get("_noted_at", "")),
+            "_模型": str(item.get("_模型", "")),
+            "_指令": str(item.get("_指令", "")),
+            "_输入": str(item.get("_输入", "")),
+        }
+        for item in raw
+        if isinstance(item, dict) and all(item.get(k) for k in _NOTED_FIELDS)
+    ]
+
+
+def save_noted_wrong(
+    project_root: Path, notes: list[dict[str, Any]], now: Callable[[], str] | None = None
+) -> Path:
+    """把记下的答错题整份写到 ``outputs/trials/noted-wrong.json``;空列表 = 删掉记录。
+
+    写失败抛出去,由页面提示(没存上盘不该悄悄过)。每条题各自的记下时间保留,新记的用本次时间。
+    """
+    path = Path(project_root) / "outputs" / "trials" / NOTED_WRONG_NOTE
+    from datetime import datetime
+
+    stamp = now() if now else datetime.now().strftime("%Y%m%d-%H%M%S")
+    payload = [
+        {k: str(note.get(k, "")) for k in (*_NOTED_FIELDS, "_noted_at", "_模型", "_指令", "_输入")}
+        | {"_noted_at": str(note.get("_noted_at") or stamp)}
+        for note in notes
+    ]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
+
+
+_GENERIC_LEAVES = ("model", "checkpoint")
+
+
+def _safe_stem(name: str) -> str:
+    """模型路径 → 能当文件名的一段:取末级目录名,只留字母数字和 ``- _ .``。
+
+    末级是泛称(训练页产物都在 ``…/<训练编号>/model`` 下)时带上上一级,免得不同训练挤进同一个文件;
+    checkpoint-123 这类带编号的也算泛称。
+    """
+    path = Path(str(name))
+    stem = path.name or "model"
+    if stem == "model" or stem.startswith("checkpoint"):
+        stem = f"{path.parent.name}-{stem}" if path.parent.name else stem
+    cleaned = re.sub(r"[^A-Za-z0-9._-]+", "-", stem).strip("-") or "model"
+    return cleaned
+
+
+def corrections_path(project_root: Path, model_label: str) -> Path:
+    """某个模型的补充训练数据文件:``outputs/corrections/<模型>.json``。"""
+    return Path(project_root) / "outputs" / "corrections" / f"{_safe_stem(model_label)}.json"
+
+
+def load_corrections(path: Path) -> list[dict[str, str]]:
+    """读回一个补充训练数据文件(Alpaca 列表的 JSON);不存在或读不懂时当空的。"""
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return [dict(item) for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+
+
+def append_correction(project_root: Path, model_label: str, row: dict[str, str]) -> Path:
+    """把一道改对的题追加到 ``outputs/corrections/<模型>.json``(Alpaca 格式,训练页可直接用)。
+
+    一行 = 指令 / 输入 / 输出;输出为空的行不收(还没改对,不该进训练数据)。
+    写失败抛出去,由页面提示。
+    """
+    instruction, source, output = (
+        str(row.get(k, "")).strip() for k in ("instruction", "input", "output")
+    )
+    if not output:
+        raise ValueError("正确答案为空：还没填答案的题不能补进训练数据")
+    record = {"instruction": instruction, "input": source, "output": output}
+    path = Path(project_root) / "outputs" / "corrections" / f"{_safe_stem(model_label)}.json"
+    rows = [*load_corrections(path), record]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def has_correction(path: Path, row: dict[str, str]) -> bool:
+    """这个补充数据文件里是否已有一模一样的一行(指令 / 输入 / 输出三项都相同)。"""
+    target = {k: str(row.get(k, "")).strip() for k in ("instruction", "input", "output")}
+    return any(
+        {k: str(item.get(k, "")) for k in target} == target for item in load_corrections(path)
+    )
+
+
+def remove_correction(path: Path, index: int) -> list[dict[str, str]]:
+    """删掉补充数据文件里的第 index 行,返回剩下的行;删到空时把文件也拿掉。下标越界时什么都不动。"""
+    rows = load_corrections(path)
+    if not 0 <= index < len(rows):
+        return rows
+    kept = [r for _i, r in enumerate(rows) if _i != index]
+    if kept:
+        path.write_text(json.dumps(kept, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    else:
+        path.unlink()
+    return kept
+
+
+def conflicting_answer(path: Path, row: dict[str, str]) -> str:
+    """同一道题(指令 / 输入相同)在这个文件里存过的不一样的答案;没有冲突时为空串。"""
+    question = ("instruction", "input")
+    target = {k: str(row.get(k, "")).strip() for k in question}
+    output = str(row.get("output", "")).strip()
+    for item in load_corrections(path):
+        if {k: str(item.get(k, "")) for k in question} == target and str(
+            item.get("output", "")
+        ).strip() != output:
+            return str(item.get("output", ""))
+    return ""
+
+
 def compare_trials(
     rows_a: list[dict[str, Any]], rows_b: list[dict[str, Any]]
 ) -> tuple[list[dict[str, str]], str]:
@@ -347,6 +562,14 @@ def compare_trials(
             "甲 对得上吗": str(by_a[ask]["对得上吗"]) if ask in by_a else missing,
             "乙 输出": str(by_b[ask]["模型输出"]) if ask in by_b else missing,
             "乙 对得上吗": str(by_b[ask]["对得上吗"]) if ask in by_b else missing,
+            # 末列:两边输出是否相同(去首尾空白后比;某边没有这条算不同)
+            "两边一样吗": (
+                "一样"
+                if ask in by_a
+                and ask in by_b
+                and str(by_a[ask]["模型输出"]).strip() == str(by_b[ask]["模型输出"]).strip()
+                else "不一样"
+            ),
         }
         for ask in order
     ]

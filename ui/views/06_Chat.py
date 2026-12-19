@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +13,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import streamlit as st
 
 from src.data.sft_protocol import ANSWER_PROTOCOL, LEGACY_PROTOCOL, render_alpaca_instruction_prompt
-from src.inference.chat_engine import stream_reply
+from src.inference.chat_engine import (
+    _safe_stem,
+    append_correction,
+    conflicting_answer,
+    corrections_path,
+    has_correction,
+    load_corrections,
+    remove_correction,
+    stream_reply,
+)
 from src.inference.discovery import ChatModelOption, discover_chat_models
 from src.inference.prompt_suggestions import Suggestion
 from ui.components.shell import display_navigation
@@ -168,23 +178,20 @@ with st.sidebar:
 
 
 def _graded_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """给每行加「期望答案」「对得上吗」两列;只有比对得上的行参与判定。"""
+    """给每行加「期望答案」「对得上吗」两列;只有写了期望的行参与判定。"""
+    from src.inference.chat_engine import grade_row
+
     return [
         {
             **row,
             "期望答案": row["_expected"],
-            "对得上吗": (
-                "（没写期望）"
-                if row["_expected"] is None
-                else "✅ 一致"
-                if row["模型输出"].strip() == row["_expected"]
-                else "⚠️ 包含期望答案，但不完全一致"
-                if row["_expected"] in row["模型输出"]
-                else "❌ 不一致"
-            ),
+            "对得上吗": grade_row(row["模型输出"], row["_expected"]),
         }
         for row in rows
     ]
+
+
+_GRADE_RULE_NOTE = "（判「一致」时忽略首尾空格、句末标点和大小写）"
 
 
 def _grade_summary(rows: list[dict[str, Any]]) -> str:
@@ -195,7 +202,7 @@ def _grade_summary(rows: list[dict[str, Any]]) -> str:
     same = sum(1 for row in graded if row["对得上吗"] == "✅ 一致")
     partial = sum(1 for row in graded if row["对得上吗"].startswith("⚠️"))
     note = f"；另有 {partial} 条的输出里带着期望答案，但不完全一致" if partial else ""
-    return f"；与期望答案完全一致：{same} / {len(graded)}" + note
+    return f"；与期望答案完全一致：{same} / {len(graded)}" + note + _GRADE_RULE_NOTE
 
 
 def _trial_label(stamp: str) -> str:
@@ -282,11 +289,260 @@ if "chat_messages" not in st.session_state:
     st.session_state.pop("chat_batch_meta", None)
     st.session_state.pop("chat_batch_saved", None)
 
-for msg in st.session_state["chat_messages"]:
+
+def _next_note_key() -> int:
+    """每条消息一个不会重用的编号(换模型后对话清空,编号继续往上走)。"""
+    st.session_state["chat_note_seq"] = st.session_state.get("chat_note_seq", 0) + 1
+    return int(st.session_state["chat_note_seq"])
+
+
+def _add_correction(model: str, row: dict[str, str]) -> tuple[Path, bool]:
+    """补一行训练数据。返回 (文件, 是否新加);已有一模一样的一行时不重复存。"""
+    path = PROJECT_ROOT / "outputs" / "corrections" / f"{_safe_stem(model)}.json"
+    if has_correction(path, row):
+        return path, False
+    return append_correction(PROJECT_ROOT, model, row), True
+
+
+def _correction_toast(path: Path, added: bool) -> None:
+    if added:
+        st.toast(f"已补进 `{path}`，到「训练」页用这个文件继续训练")
+    else:
+        st.toast(f"这道题已经在 `{path}` 里了，没有重复存")
+
+
+def _drop_note(index: int, note: dict[str, Any]) -> None:
+    """把第 index 条记下的答错拿掉,并把对应回复上的「已记下」变回去。"""
+    notes = st.session_state.get("chat_wrong_notes", [])
+    _set_wrong_notes([r for _j, r in enumerate(notes, start=1) if _j != index])
+    st.session_state["chat_messages"] = _with_note_flag(
+        st.session_state["chat_messages"], note.get("_note_key"), False
+    )
+    # 行号会往前挪:把每条题旁边控件的值都清掉,免得串行 / 留下没人画的控件
+    for _k in [
+        f"{stem}{n}"
+        for n in range(1, len(st.session_state.get("chat_wrong_notes", [])) + 2)
+        for stem in (
+            "chat_note_fix_",
+            "chat_note_add_",
+            "chat_note_undo_",
+            "chat_force_chat_note_done_",
+        )
+    ]:
+        st.session_state.pop(_k, None)
+
+
+def _forget_widget(prefix: str) -> None:
+    """控件不再画出来之前,清掉它留在会话里的值(否则 Streamlit 下次运行会报「没有这个键」,或旧值串到新行)。"""
+    for key in [k for k in st.session_state if k.startswith(prefix)]:
+        st.session_state.pop(key, None)
+
+
+def _mark_corrected(row: dict[str, Any], index: int) -> None:
+    """批量结果里的第 index 行标成「已补进训练数据」,不再列在待改的题里。"""
+    st.session_state["chat_batch_results"] = [
+        r if r is not row else {**r, "_corrected": True}
+        for r in st.session_state.get("chat_batch_results", [])
+    ]
+
+
+def _correction_row_for(note: dict[str, Any], answer: str) -> dict[str, str]:
+    """一条答错题 + 填好的正确答案 → 训练时用的「指令 / 输入 / 输出」。"""
+    row = {
+        "instruction": str(note.get("_指令", "")),
+        "input": str(note.get("_输入", "")),
+        "output": answer,
+    }
+    if not row["instruction"]:
+        # 没记下题面结构的(手输的题 / 旧记录 / 历史批次):整句话当指令
+        row = {"instruction": str(note["输入"]), "input": "", "output": answer}
+    return row
+
+
+def _store_correction(model: str, row: dict[str, str]) -> None:
+    try:
+        _correction_toast(*_add_correction(model, row))
+    except (OSError, ValueError) as exc:
+        st.error(f"没能补进训练数据：{exc}")
+
+
+def _conflict_or_store(model: str, row: dict[str, str], done_key: str) -> bool:
+    """存一行补充训练数据。返回 True = 已存(或本就有),调用方把这条从清单拿掉。
+
+    同一道题之前存过不一样的答案时不直接存:记为「待确认」并重画,由 _pending_confirm 画出提示和确认键。
+    """
+    old = conflicting_answer(
+        PROJECT_ROOT / "outputs" / "corrections" / f"{_safe_stem(model)}.json", row
+    )
+    if old:
+        st.session_state[f"chat_pending_{done_key}"] = (model, row, old)
+        st.rerun()
+    _store_correction(model, row)
+    return True
+
+
+def _pending_confirm(done_key: str) -> None:
+    """有待确认的答案冲突时,画出提示和「确认用新答案再存一行」。"""
+    pending = st.session_state.get(f"chat_pending_{done_key}")
+    if not pending:
+        return
+    model, row, old = pending
+    st.warning(
+        f"这道题之前补过答案「{old}」，和现在填的「{row['output']}」不一样。"
+        "两个答案只能有一个是对的。"
+    )
+    if st.button("确认用新答案再存一行", key=f"chat_force_{done_key}"):
+        st.session_state.pop(f"chat_pending_{done_key}", None)
+        _store_correction(model, row)
+        st.session_state[done_key] = True
+        st.rerun()
+
+
+def _set_wrong_notes(notes: list[dict[str, Any]]) -> None:
+    """记下的答错题:页面里记一份,同时落到 outputs/trials/;没存上盘要让人知道。"""
+    from src.inference.chat_engine import save_noted_wrong
+
+    st.session_state["chat_wrong_notes"] = list(notes)
+    try:
+        save_noted_wrong(PROJECT_ROOT, notes)
+    except OSError as exc:
+        st.warning(f"记下的答错没能存到 outputs/trials/（{exc}），关掉页面后会丢失，请先下载。")
+
+
+def _with_note_flag(
+    messages: list[dict[str, Any]], key: object, noted: bool
+) -> list[dict[str, Any]]:
+    """把某条消息的「已记下」标记改成 noted,其余原样返回(不改原列表)。"""
+    return [{**m, "noted": noted} if m.get("note_key") == key else m for m in messages]
+
+
+for _msg_index, msg in enumerate(st.session_state["chat_messages"]):
     with st.chat_message(msg["role"]):
         st.markdown(msg["content"])
         if msg.get("elapsed"):
             st.caption(f"{msg['elapsed']:.1f}s")
+        if msg["role"] == "assistant":
+            _noted = bool(msg.get("noted"))
+            if st.button(
+                "✅ 已记下（再点取消）" if _noted else "👎 答错了？记下这条",
+                key=f"chat_note_{msg['note_key']}",
+                width="stretch",
+            ):
+                _prompt = next(
+                    (
+                        m["content"]
+                        for m in reversed(st.session_state["chat_messages"][:_msg_index])
+                        if m["role"] == "user"
+                    ),
+                    "",
+                )
+                _notes = [
+                    r
+                    for r in st.session_state.get("chat_wrong_notes", [])
+                    if r.get("_note_key") != msg["note_key"]
+                ]
+                if not _noted:
+                    _notes.append(
+                        {
+                            "输入": _prompt,
+                            "模型现在的输出": msg["content"],
+                            "_expected": None,
+                            "对得上吗": "❌ 不一致",
+                            "_note_key": msg["note_key"],
+                            "_noted_at": datetime.now().strftime("%Y%m%d-%H%M%S"),
+                            "_模型": str(loaded_adapter or loaded_base),
+                            "_指令": str(msg.get("row", {}).get("instruction", "")),
+                            "_输入": str(msg.get("row", {}).get("input", "")),
+                        }
+                    )
+                _set_wrong_notes(_notes)
+                st.session_state["chat_messages"] = _with_note_flag(
+                    st.session_state["chat_messages"], msg["note_key"], not _noted
+                )
+                st.rerun()
+
+
+# 对话里点「记下这条」的答错题:只记在本次打开的页面里,可一起导出核对清单(R222 的清单)
+if "chat_wrong_notes" not in st.session_state:
+    from src.inference.chat_engine import load_noted_wrong
+
+    st.session_state["chat_wrong_notes"] = load_noted_wrong(PROJECT_ROOT)
+_wrong_notes = list(st.session_state.get("chat_wrong_notes", []))
+if _wrong_notes:
+    from src.inference.chat_engine import append_correction, wrong_rows_sheet
+
+    with st.expander(f"📝 记下的答错（{len(_wrong_notes)} 条）"):
+        st.caption(
+            "在对话里点了「答错了？记下这条」的回复都在这里。下载后交给了解业务的人填上"
+            "「正确答案」；也可以直接在下面每条旁边填上正确答案，点「补进训练集」。记下的题会存到 `outputs/trials/noted-wrong.json`，下次打开还在。"
+        )
+        for _i, _note in enumerate(_wrong_notes, start=1):
+            if st.session_state.pop(f"chat_note_done_{_i}", False):
+                _drop_note(_i, _note)
+                st.rerun()
+            _pending_confirm(f"chat_note_done_{_i}")
+            _c1, _c2, _c3 = st.columns([2, 3, 1])
+            _c1.markdown(str(_note["输入"]))
+            _c2.markdown(str(_note["模型现在的输出"]))
+            _c2.caption(
+                f"模型 {Path(str(_note.get('_模型', ''))).name}"
+                + (
+                    f" · 记于 {_trial_label(str(_note['_noted_at']))}"
+                    if str(_note.get("_noted_at", ""))
+                    else ""
+                )
+            )
+            _fix = _c3.text_input(
+                "正确答案",
+                key=f"chat_note_fix_{_i}",
+                label_visibility="collapsed",
+                placeholder="正确答案",
+            )
+            if _c3.button(
+                "➕ 补进训练集",
+                key=f"chat_note_add_{_i}",
+                width="stretch",
+                help="把这道题按「指令 / 输入 / 正确答案」补进一个训练数据文件（outputs/corrections/），然后从清单里拿掉",
+            ):
+                _fixed = _fix.strip()
+                if _fixed and _conflict_or_store(
+                    str(_note.get("_模型", "")),
+                    _correction_row_for(_note, _fixed),
+                    f"chat_note_done_{_i}",
+                ):
+                    _drop_note(_i, _note)
+                    st.rerun()
+                else:
+                    st.warning("先填上正确答案，再点「补进训练集」")
+            if _c3.button(f"↩️ 撤回第 {_i} 条", key=f"chat_note_undo_{_i}"):
+                _drop_note(_i, _note)
+                st.rerun()
+        st.download_button(
+            "⬇️ 下载答错的题（核对清单）",
+            wrong_rows_sheet(
+                [
+                    r
+                    | {
+                        "模型": Path(str(r.get("_模型", ""))).name,
+                        "记下时间": _trial_label(str(r.get("_noted_at", ""))),
+                    }
+                    for r in _wrong_notes
+                ]
+            ).encode("utf-8-sig"),
+            file_name="答错的题-核对清单.csv",
+            key="chat_notes_sheet",
+            width="stretch",
+            help="可用 Excel 打开。",
+        )
+        with st.popover("🧹 清掉记下的题"):
+            st.write("清掉后无法恢复，请先确认已经下载。")
+            if st.button("确认清掉", key="chat_notes_wipe"):
+                _set_wrong_notes([])
+                st.session_state["chat_messages"] = [
+                    {**m, "noted": False} if m.get("noted") else m
+                    for m in st.session_state["chat_messages"]
+                ]
+                st.rerun()
 
 if _single_turn:
     # 批量试用:单轮模型每条独立作答,适合一次试多条、并排看结果
@@ -357,8 +613,20 @@ if _single_turn:
                         )
                     except Exception as exc:
                         _output = f"（失败：{exc or exc!r}）"
-                    _rows.append({"输入": _ask, "模型输出": _output, "_expected": _expected})
+                    _rows.append(
+                        {
+                            "输入": _ask,
+                            "模型输出": _output,
+                            "_expected": _expected,
+                            "_指令": str(_row.get("instruction", "")),
+                            "_输入": str(_row.get("input", "")),
+                        }
+                    )
                 _rows = _graded_rows(_rows)
+                # 新的一批:上一批里没确认的「答案冲突」作废(行号对不上了)
+                # 新一批的行号和上一批对不上:没确认的「答案冲突」及其确认键作废
+                _forget_widget("chat_pending_chat_batch_")
+                _forget_widget("chat_force_chat_batch_")
                 st.session_state["chat_batch_results"] = _rows
                 st.session_state["chat_batch_meta"] = {
                     "模型": loaded_adapter or loaded_base,
@@ -391,6 +659,46 @@ if _single_turn:
             _saved = st.session_state.get("chat_batch_saved")
             if _saved:
                 st.caption(f"已存到 `{_saved}`（刷新页面后可去那里找）。")
+            _wrong_left = [
+                r
+                for r in _batch_results
+                if str(r.get("对得上吗", "")).startswith(("❌", "⚠️")) and not r.get("_corrected")
+            ]
+            if _wrong_left:
+                with st.expander(f"✏️ 改对答错的题（{len(_wrong_left)} 条）"):
+                    st.caption(
+                        "改对后直接补进训练数据（outputs/corrections/）。写了期望答案的题已经帮你填好。"
+                    )
+                    for _i, _r in enumerate(_batch_results):
+                        if _r not in _wrong_left:
+                            continue
+                        if st.session_state.pop(f"chat_batch_done_{_i}", False):
+                            _mark_corrected(_r, _i)
+                            st.rerun()
+                        _pending_confirm(f"chat_batch_done_{_i}")
+                        _expected = _r.get("_expected")
+                        _f1, _f2 = st.columns([3, 2])
+                        _fix = _f1.text_input(
+                            f"正确答案 · {_r['输入']}",
+                            value="" if _expected is None else str(_expected),
+                            key=f"chat_batch_fix_{_i}",
+                        )
+                        if _f2.button(
+                            f"➕ 补进 {_r['输入']}",
+                            key=f"chat_batch_add_{_i}",
+                            width="stretch",
+                            help="把这道题按「指令 / 输入 / 正确答案」补进一个训练数据文件",
+                        ):
+                            _fixed = _fix.strip()
+                            if not _fixed:
+                                st.warning("先填上正确答案。")
+                            elif _conflict_or_store(
+                                str(st.session_state.get("chat_batch_meta", {}).get("模型", "")),
+                                _correction_row_for(_r, _fixed),
+                                f"chat_batch_done_{_i}",
+                            ):
+                                _mark_corrected(_r, _i)
+                                st.rerun()
             _save, _wipe = st.columns(2)
             from src.inference.chat_engine import rows_to_csv
 
@@ -408,6 +716,21 @@ if _single_turn:
                 st.session_state.pop("chat_batch_meta", None)
                 st.session_state.pop("chat_batch_saved", None)
                 st.rerun()
+            from src.inference.chat_engine import append_correction, wrong_rows_sheet
+
+            if any(str(_r.get("对得上吗", "")).startswith(("❌", "⚠️")) for _r in _batch_results):
+                st.caption(
+                    "答错的题可以交给了解业务的人核对：下载清单，他们填上「正确答案」后，"
+                    "拿到「数据」页补进训练数据。"
+                )
+                st.download_button(
+                    "⬇️ 下载答错的题（核对清单）",
+                    wrong_rows_sheet(_batch_results).encode("utf-8-sig"),
+                    file_name="答错的题-核对清单.csv",
+                    key="chat_batch_wrong_sheet",
+                    width="stretch",
+                    help="只有答错或答得不完全的题；可用 Excel 打开。",
+                )
 
         # 以前跑过的批次:新的在前,最多 10 份,点一份重新看表
         from src.inference.chat_engine import load_saved_trial
@@ -451,15 +774,17 @@ if _single_turn:
             # 两份并排:按输入逐题对齐,换参数/换模型前后一眼看出差别
             from src.inference.chat_engine import compare_trials
 
+            # 这个 Streamlit 版本的多选框没有数量上限:选多了在创建控件前先裁到前两份
+            _chosen = st.session_state.get("chat_trial_compare") or []
+            if len(_chosen) > 2:
+                st.session_state["chat_trial_compare"] = _chosen[:2]
             _picks = st.multiselect(
-                "选两份对比（先选的是甲）",
+                "选两份对比（先选的是甲，最多两份）",
                 [_trial_names[_i] + f" · {t.n_rows} 条" for _i, t in enumerate(_trials)],
                 key="chat_trial_compare",
             )
             if len(_picks) < 2:
                 st.caption("选满两份后，这里按输入逐题并排。")
-            elif len(_picks) > 2:
-                st.caption("一次只比较两份：下面比的是你选的前两份。")
             else:
                 _by_label = {
                     label: _trials[_i]
@@ -476,8 +801,58 @@ if _single_turn:
                 if _meta_a.get("共用任务说明") != _meta_b.get("共用任务说明"):
                     st.caption("注意：两份的共用任务说明不一样，同一道题发给模型的题面并不相同。")
                 st.caption(_summary)
+                _n_diff = sum(1 for _row in _table if _row["两边一样吗"] == "不一样")
+                if _n_diff:
+                    st.caption(
+                        f"{_n_diff} / {len(_table)} 条输入两边的输出不一样，看表里「两边一样吗」是「不一样」的行。"
+                    )
                 st.table(_table)
+                from src.inference.chat_engine import table_to_csv
 
+                st.download_button(
+                    "⬇️ 下载对比表（CSV）",
+                    table_to_csv(
+                        _table, {"甲": _trial_conditions(_meta_a), "乙": _trial_conditions(_meta_b)}
+                    ).encode("utf-8-sig"),
+                    file_name="批量试用对比.csv",
+                    key="chat_trial_compare_download",
+                    help="可用 Excel 打开。",
+                )
+
+
+# 这个模型已经补进去的训练数据:看得到、能删(不然补错了没法收拾)
+_corr_path = corrections_path(PROJECT_ROOT, str(loaded_adapter or loaded_base))
+_corr_rows = load_corrections(_corr_path)
+if _corr_rows:
+    _CORR_SHOWN = 20
+    with st.expander(f"📚 已补的训练数据（{len(_corr_rows)} 行）"):
+        st.caption(
+            f"在试用里改对后补进来的题都存在 `{_corr_path}`。到「训练」页把它选作数据集，"
+            "就能用它们继续训练。"
+            + (f" 只列出前 {_CORR_SHOWN} 行。" if len(_corr_rows) > _CORR_SHOWN else "")
+        )
+        _corr_shown = _corr_rows[:_CORR_SHOWN]
+        st.table(
+            [
+                {
+                    "指令": r.get("instruction", ""),
+                    "输入": r.get("input", ""),
+                    "正确答案": r.get("output", ""),
+                }
+                for r in _corr_shown
+            ]
+        )
+        for _i, _r in enumerate(_corr_shown, start=1):
+            with st.popover(f"🗑 删掉第 {_i} 行"):
+                st.write("删掉后这题不再用于训练；文件里无法恢复。")
+                if st.button(f"确认删掉第 {_i} 行", key=f"chat_corr_del_{_i}"):
+                    try:
+                        remove_correction(_corr_path, _i - 1)
+                    except OSError as exc:
+                        st.error(f"没能删掉：{exc}")
+                    else:
+                        st.toast("已删掉这一行")
+                        st.rerun()
 
 if not st.session_state["chat_messages"]:
     # 起步问题(R204):这个模型训练时见过的输入,点一条直接发送。
@@ -498,7 +873,9 @@ if not st.session_state["chat_messages"]:
 
 prompt = action_chat_input("输入消息，Enter 发送…") or st.session_state.pop("chat_prompt", None)
 if prompt:
-    st.session_state["chat_messages"].append({"role": "user", "content": prompt})
+    st.session_state["chat_messages"].append(
+        {"role": "user", "content": prompt, "note_key": _next_note_key()}
+    )
 
     history = [
         {"role": m["role"], "content": m["content"]} for m in st.session_state["chat_messages"]
@@ -510,12 +887,17 @@ if prompt:
     _extra: dict[str, Any] = {}
     if _single_turn:
         row = st.session_state.pop("chat_prompt_row", None) or {"instruction": prompt}
+        st.session_state["chat_prompt_row_kept"] = {
+            "instruction": str(row.get("instruction", "")),
+            "input": str(row.get("input", "")),
+        }
         rendered = render_alpaca_instruction_prompt({**row, "output": ""})
         if system_prompt.strip():
             rendered = f"{system_prompt.strip()}\n\n{rendered}"
         _extra["prompt_text"] = rendered
     else:
         st.session_state.pop("chat_prompt_row", None)
+        st.session_state.pop("chat_prompt_row_kept", None)
 
     # 流式渲染：st.write_stream 逐块打字机输出，返回值 = 完整回复文本
     # （Streamlit 官方 chat 接法；后台线程 + TextIteratorStreamer 见 chat_engine）
@@ -542,6 +924,12 @@ if prompt:
         st.stop()
     elapsed = time.perf_counter() - t0
     st.session_state["chat_messages"].append(
-        {"role": "assistant", "content": reply, "elapsed": elapsed}
+        {
+            "role": "assistant",
+            "note_key": _next_note_key(),
+            "content": reply,
+            "row": st.session_state.get("chat_prompt_row_kept") or {},
+            "elapsed": elapsed,
+        }
     )
     st.rerun()

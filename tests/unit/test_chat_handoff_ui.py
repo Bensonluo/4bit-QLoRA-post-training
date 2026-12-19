@@ -622,3 +622,298 @@ def test_two_saved_batch_trials_can_be_compared_side_by_side(tmp_path, monkeypat
     assert list(compare_table["输入"]) == ["甲"]
     assert [list(compare_table["甲 输出"]), list(compare_table["乙 输出"])] == [["L8"], ["L9"]]
     assert any("甲 1 / 1" in c.value and "乙 0 / 1" in c.value for c in at.caption)
+    # 选了三份以上:只留前两份,第三份自动退选(多选框最多两份)
+    for text in ("丙 | L7",):
+        next(t for t in at.text_area if "每行一条" in t.label).set_value(text).run()
+        next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    picker = next(m for m in at.multiselect if "对比" in m.label)
+    picker.set_value(list(picker.options)).run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert len(next(m for m in at.multiselect if "对比" in m.label).value) == 2, "最多留两份"
+    assert not any("一次只比较两份" in c.value for c in at.caption)
+
+
+def test_wrong_batch_rows_can_be_handed_over_as_a_check_sheet(tmp_path, monkeypatch):
+    """有答错的题才出现「核对清单」下载;全对时不出现。"""
+    import src.inference.chat_engine as chat_engine
+
+    answers = iter(["L8", "L9", "L8"])
+
+    def _fake_stream(model, tokenizer, history, **kwargs):
+        return iter([next(answers)])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+
+    def _run(text: str) -> None:
+        next(t for t in at.text_area if "每行一条" in t.label).set_value(text).run()
+        next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+
+    _run("signal: amber | L8\nsignal: green | L6")
+    assert not at.exception, [e.message for e in at.exception]
+    assert any("正确答案" in d.label or "答错的题" in d.label for d in at.get("download_button")), (
+        "有答错的题要给核对清单"
+    )
+
+    _run("signal: amber | L8")
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("答错的题" in d.label for d in at.get("download_button")), "全对就不出清单"
+
+
+def test_a_wrong_chat_reply_can_be_noted_and_handed_over(tmp_path, monkeypatch):
+    """单条对话里发现答错:点一下记下来,几条一起导出核对清单;确认后可清掉。"""
+    import src.inference.chat_engine as chat_engine
+
+    _replies = iter(["L9", "R3"])
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter([next(_replies)]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+
+    def _ask(text: str) -> None:
+        next(c for c in at.chat_input if "输入消息" in c.placeholder).set_value(text).run()
+        assert not at.exception, [e.message for e in at.exception]
+
+    _ask("signal: green")
+    assert not any("记下的答错" in e.label for e in at.expander), "还没记的时候不出入口"
+    next(b for b in at.button if "记下这条" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+
+    _ask("signal: birch")
+    next(b for b in at.button if "记下这条" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(e.label.startswith("📝 记下的答错（2 条）") for e in at.expander), "两条都要记下"
+    assert any("答错的题" in d.label for d in at.get("download_button")), "要能导出核对清单"
+
+    # 手滑点错:单条可撤,撤的是被点的那一条
+    next(b for b in at.button if "撤回第 2 条" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(e.label.startswith("📝 记下的答错（1 条）") for e in at.expander)
+    # 对话记录里两条都在;记下的清单里只剩 L9 这一条
+    _shown = [m.value for m in at.markdown]
+    assert _shown.count("L9") == 2 and _shown.count("R3") == 1
+
+    next(b for b in at.button if "确认清掉" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("记下的答错" in e.label for e in at.expander)
+
+
+def test_a_noted_reply_shows_that_it_is_noted_and_can_be_unnoted(tmp_path, monkeypatch):
+    """记过的回复按钮变成「已记下」;再点一次取消;在清单里撤回后按钮也变回去。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter(["L9"]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+
+    def _run() -> None:
+        assert not at.exception, [e.message for e in at.exception]
+
+    def _note_button():
+        return next(b for b in at.button if "记下" in b.label or "已记下" in b.label)
+
+    next(c for c in at.chat_input if "输入消息" in c.placeholder).set_value("signal: green").run()
+    _run()
+    assert "记下这条" in _note_button().label
+    _note_button().click().run()
+    _run()
+    assert "已记下" in _note_button().label
+    assert any(e.label.startswith("📝 记下的答错（1 条）") for e in at.expander)
+
+    # 在清单里撤回 → 回复上的按钮变回去
+    next(b for b in at.button if "撤回第 1 条" in b.label).click().run()
+    _run()
+    assert "记下这条" in _note_button().label
+    assert not any("记下的答错" in e.label for e in at.expander)
+
+    # 再记一次,然后在回复上再点一次 = 取消
+    _note_button().click().run()
+    _run()
+    _note_button().click().run()
+    _run()
+    assert "记下这条" in _note_button().label
+    assert not any("记下的答错" in e.label for e in at.expander)
+
+
+def test_noted_wrong_replies_survive_reopening_the_page(tmp_path, monkeypatch):
+    """记下的答错落盘:换一次新的页面会话还在;清掉后不再读回。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter(["L9"]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(c for c in at.chat_input if "输入消息" in c.placeholder).set_value("signal: green").run()
+    next(b for b in at.button if "记下这条" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert (tmp_path / "outputs" / "trials" / "noted-wrong.json").exists(), "要落盘"
+
+    fresh = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    assert not fresh.exception, [e.message for e in fresh.exception]
+    assert any(e.label.startswith("📝 记下的答错（1 条）") for e in fresh.expander), "新会话要读回"
+    assert any("green" in m.value for m in fresh.markdown)
+    assert any("run-x" in c.value for c in fresh.caption), "每条要写明是哪个模型答的"
+
+    next(b for b in fresh.button if "确认清掉" in b.label).click().run()
+    assert not fresh.exception, [e.message for e in fresh.exception]
+    assert chat_engine.load_noted_wrong(tmp_path) == []
+
+
+def test_a_noted_wrong_reply_can_be_corrected_into_training_data(tmp_path, monkeypatch):
+    """记下的答错题:填上正确答案,直接补成一个可训练的数据文件(不用绕 CSV)。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter(["L9"]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(b for b in at.button if b.label.endswith("signal: amber")).click().run()
+    next(b for b in at.button if "记下这条" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+
+    next(t for t in at.text_input if "正确答案" in t.label).set_value("L6").run()
+    next(b for b in at.button if "补进训练集" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    rows = chat_engine.load_corrections(tmp_path / "outputs" / "corrections" / "run-x.json")
+    assert rows == [
+        {"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L6"}
+    ]
+    assert not any("记下的答错" in e.label for e in at.expander), "补过的题从清单里拿掉"
+
+
+def test_wrong_batch_rows_can_be_corrected_into_training_data(tmp_path, monkeypatch):
+    """批量试用里答错的题:改对后直接补进训练数据;期望答案预填,补过的不再列出。"""
+    import src.inference.chat_engine as chat_engine
+
+    _replies = iter(["L8", "L9"])
+
+    def _fake_stream(model, tokenizer, history, **kwargs):
+        return iter([next(_replies)])
+
+    monkeypatch.setattr(chat_engine, "stream_reply", _fake_stream)
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    next(t for t in at.text_area if "每行一条" in t.label).set_value(
+        "signal: amber | L8\nsignal: green | L6\n信号灯变红"
+    ).run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    # 「信号灯变红」没写期望,不算答错
+    assert any(e.label.startswith("✏️ 改对答错的题（1 条）") for e in at.expander)
+    fix = next(t for t in at.text_input if t.label == "正确答案 · signal: green")
+    assert fix.value == "L6", "写了期望答案的题预填期望答案"
+    next(b for b in at.button if b.label == "➕ 补进 signal: green").click().run()
+    at.run()
+    assert not at.exception, [e.message for e in at.exception]
+    rows = chat_engine.load_corrections(tmp_path / "outputs" / "corrections" / "run-x.json")
+    # 题面与试用时发的一致:共用任务说明(从训练数据带出)+ 这条输入
+    assert rows == [
+        {"instruction": "根据 signal 输出 route。", "input": "signal: green", "output": "L6"}
+    ]
+    assert not any("改对答错的题" in e.label for e in at.expander), "补过的拿掉"
+    assert not any(t.label == "正确答案 · signal: green" for t in at.text_input)
+
+
+def test_adding_the_same_correction_twice_keeps_one_row(tmp_path, monkeypatch):
+    """同一道题补第二次不重复存,并告诉用户已经在里面了。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter(["L9"]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    text = "signal: green | L6"
+    for _ in range(2):
+        next(t for t in at.text_area if "每行一条" in t.label).set_value(text).run()
+        next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+        assert not at.exception, [e.message for e in at.exception]
+        next(b for b in at.button if b.label.startswith("➕ 补进 signal: green")).click().run()
+        assert not at.exception, [e.message for e in at.exception]
+    path = tmp_path / "outputs" / "corrections" / "run-x.json"
+    assert chat_engine.load_corrections(path) == [
+        {"instruction": "根据 signal 输出 route。", "input": "signal: green", "output": "L6"}
+    ]
+    assert not any("改对答错的题" in e.label for e in at.expander)
+
+
+def test_a_conflicting_answer_needs_confirming_before_it_is_stored(tmp_path, monkeypatch):
+    """同一道题换了答案再补:先提示之前存的答案,确认后才存第二行。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter(["L9"]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    path = tmp_path / "outputs" / "corrections" / "run-x.json"
+
+    def _run_batch_add(text: str) -> None:
+        next(t for t in at.text_area if "每行一条" in t.label).set_value(text).run()
+        next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+        next(b for b in at.button if b.label.startswith("➕ 补进 signal: green")).click().run()
+        assert not at.exception, [e.message for e in at.exception]
+
+    _run_batch_add("signal: green | L6")
+    assert len(chat_engine.load_corrections(path)) == 1
+
+    _run_batch_add("signal: green | L7")
+    assert len(chat_engine.load_corrections(path)) == 1, "答案冲突时先不存"
+    assert any(
+        "之前补过答案" in w.value and "L6" in w.value and "L7" in w.value for w in at.warning
+    )
+    next(b for b in at.button if "确认用新答案" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    rows = chat_engine.load_corrections(path)
+    assert [r["output"] for r in rows] == ["L6", "L7"]
+    assert not any("改对答错的题" in e.label for e in at.expander)
+
+
+def test_added_training_rows_can_be_seen_and_removed(tmp_path, monkeypatch):
+    """补进去的训练数据在页面上看得到、能删掉。"""
+    import src.inference.chat_engine as chat_engine
+
+    monkeypatch.setattr(chat_engine, "stream_reply", lambda m, t, h, **_: iter(["L9"]))
+    monkeypatch.setattr(chat_engine, "load_chat_model", lambda b, a: (object(), object()))
+    out = _run_with_dataset(
+        tmp_path,
+        [{"instruction": "根据 signal 输出 route。", "input": "signal: amber", "output": "L8"}],
+    )
+    at = _nav_to_chat(tmp_path, monkeypatch, str(out))
+    assert not any("已补的训练数据" in e.label for e in at.expander), "还没有数据时不出现"
+    next(t for t in at.text_area if "每行一条" in t.label).set_value("signal: green | L6").run()
+    next(b for b in at.button if b.label == "▶️ 批量试一遍").click().run()
+    next(b for b in at.button if b.label.startswith("➕ 补进 signal: green")).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert any(e.label.startswith("📚 已补的训练数据（1 行）") for e in at.expander)
+    assert any("signal: green" in str(t.value) for t in at.table)
+    next(b for b in at.button if "确认删掉第 1 行" in b.label).click().run()
+    assert not at.exception, [e.message for e in at.exception]
+    assert not any("已补的训练数据" in e.label for e in at.expander)
+    assert not (tmp_path / "outputs" / "corrections" / "run-x.json").exists()
