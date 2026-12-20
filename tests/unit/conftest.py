@@ -34,6 +34,7 @@ def pytest_collection_modifyitems(items):
         "test_readme_quick_start_pins_dashboard_main_path",
         "test_quickstart_onboarding_docs_pinned",
         "test_english_quickstart_onboarding_parity_pinned",
+        "test_quickstart_model_and_install_guidance_consistent",
         "test_hero_gif_is_real_recorded_asset",
     }
     optional_docs = {

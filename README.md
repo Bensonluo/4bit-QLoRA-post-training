@@ -589,7 +589,7 @@ git clone https://github.com/Bensonluo/TuneSmith.git
 cd TuneSmith
 pip install -e ".[ui]"
 # 国内网络 pip 安装慢（含 torch 大包）可加：
-#   pip install -i https://mirrors.aliyun.com/pypi/simple/ -e ".[ui]"
+#   pip install -i https://mirrors.cloud.tencent.com/pypi/simple/ -e ".[ui]"
 python scripts/launch_dashboard.py
 # 打开 http://localhost:8501
 ```

@@ -214,3 +214,5 @@ def test_readme_explains_running_and_configuring_the_workbench():
     assert "python scripts/launch_dashboard.py" in text
     assert "分析模型设置" in text
     assert "without an API key" in text and "fictional" in text
+    assert "https://mirrors.cloud.tencent.com/pypi/simple/" in text
+    assert "mirrors.aliyun.com" not in text
