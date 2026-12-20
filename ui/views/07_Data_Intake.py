@@ -46,6 +46,8 @@ from src.workbench.training_runs import TrainingRunService
 from ui.components.agent_settings import render_agent_settings
 from ui.components.input_confirmation import needs_input_confirmation
 from ui.components.preflight_handoff import intake_form_inheritance
+from ui.components.pretraining_decision import render_pretraining_decision
+from ui.components.process_baseline import render_process_baseline
 from ui.components.task_state import preparation_progress
 from ui.config import PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_submit, action_upload
@@ -671,13 +673,11 @@ def show_final_acceptance(run: dict) -> None:
             and session.analysis.recipe
         ):
             recipe = session.analysis.recipe
-            scorer = (
-                "json_fields_exact"
-                if recipe.output_format == "json"
-                else "classification_exact"
-                if len(recipe.targets) == 1 and recipe.targets[0].value_kind == "categorical"
-                else "open_review"
-            )
+            from src.workbench.business_evaluation import default_evaluation_protocol
+
+            default_rule = default_evaluation_protocol(session)
+            assert default_rule is not None
+            scorer = default_rule.scorer
             custom_scoring = select_business_scoring(key=f"acceptance_scoring_{run_id}")
             if custom_scoring:
                 scorer = "custom_rules"
@@ -1594,6 +1594,12 @@ with st.sidebar:
         if report is not None:
             for line in summarize_funnel(report):
                 st.write(line)
+        from ui.components.pilot_milestones import render_pilot_milestones
+
+        current = next(
+            (s for s in sessions if s.session_id == st.session_state.get("intake_id")), None
+        )
+        render_pilot_milestones(PROJECT_ROOT, current)
 
 with st.sidebar:
     base_url, model, api_key, allow_remote = render_agent_settings(
@@ -3704,7 +3710,26 @@ if dataset is not None:
         st.info(
             f"本轮沿用固定题集 {fixed_suite['suite_id'][:12]}：开发 {fixed_suite['case_counts']['validation']} 题，独立测试 {fixed_suite['case_counts']['test']} 题。"
         )
-    elif next_action(session) in {"ready_for_training_preflight", "preflight_passed"}:
+    # The current-process comparison needs a frozen suite; rendering never freezes one.
+    try:
+        from ui.components.process_baseline import current_suite
+
+        has_suite = (
+            current_suite(
+                session,
+                PROJECT_ROOT / "outputs/workbench/evaluation-suites",
+                read_only=DISPLAY_ONLY,
+            )
+            is not None
+        )
+    except (OSError, ValueError):
+        has_suite = False
+    with st.expander("对比现有流程（不装模型也能评估）", expanded=has_suite):
+        render_process_baseline(session, read_only=DISPLAY_ONLY)
+    with st.expander("训练前的决定（记下理由和依据）"):
+        # B5: 一次训练前的决定，本机记录；不启动任务，也不冻结验收标准。
+        render_pretraining_decision(session, read_only=DISPLAY_ONLY)
+    if next_action(session) in {"ready_for_training_preflight", "preflight_passed"}:
         st.caption("需要进行多轮改进时，先固定当前开发与测试题目，使后续提升可在同一题集上验证。")
         if action_button("固定当前开发与测试题集"):
             try:
@@ -4517,14 +4542,11 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                         and not run_execution_managed
                     ):
                         recipe = session.analysis.recipe
-                        scorer = (
-                            "json_fields_exact"
-                            if recipe.output_format == "json"
-                            else "classification_exact"
-                            if len(recipe.targets) == 1
-                            and recipe.targets[0].value_kind == "categorical"
-                            else "open_review"
-                        )
+                        from src.workbench.business_evaluation import default_evaluation_protocol
+
+                        default_rule = default_evaluation_protocol(session)
+                        assert default_rule is not None
+                        scorer = default_rule.scorer
                         custom_scoring = select_business_scoring(key=f"eval_scoring_{run_id}")
                         if custom_scoring:
                             scorer = "custom_rules"

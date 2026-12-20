@@ -22,7 +22,22 @@ from src.workbench.intake_service import (
     next_action,
     next_action_phrase,
 )
+from src.workbench.pilot_milestones import EVENTS, STAGES
+from src.workbench.pretraining_decision import OUTCOMES
 from src.workbench.training_guidance import SFT_PROTOCOL_LABELS
+from src.workbench.workload_cost import PERIODS
+
+# (CLI option suffix, CostOption field, help); a missing flag means "not given".
+COST_INPUTS = (
+    ("seconds-per-item", "seconds_per_item", "每条处理用时（秒）"),
+    ("tokens-per-item", "tokens_per_item", "每条 token 数"),
+    ("price", "price_per_million_tokens", "每百万 token 单价（元）"),
+    ("review-rate", "review_rate", "需要人工复核的比例（0-1）"),
+    ("seconds-per-review", "seconds_per_review", "每次复核用时（秒）"),
+    ("rework-rate", "rework_rate", "需要返工的比例（0-1）"),
+    ("seconds-per-rework", "seconds_per_rework", "每次返工用时（秒）"),
+    ("setup-minutes", "setup_minutes", "一次性准备时间（分钟）"),
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -160,6 +175,30 @@ def main() -> int:
         type=Path,
         default=PROJECT_ROOT / "outputs/workbench/evaluation-suites",
         help="固定开发集和测试题集保存目录",
+    )
+    parser.add_argument(
+        "--export-root",
+        type=Path,
+        default=PROJECT_ROOT / "outputs/workbench/baseline-exports",
+        help="开发题输入导出目录（现有流程对照用）",
+    )
+    parser.add_argument(
+        "--import-root",
+        type=Path,
+        default=PROJECT_ROOT / "outputs/workbench/baseline-imports",
+        help="现有流程作答结果的保存目录",
+    )
+    parser.add_argument(
+        "--decision-root",
+        type=Path,
+        default=PROJECT_ROOT / "outputs/workbench/pretraining-decisions",
+        help="训练前决定的保存目录",
+    )
+    parser.add_argument(
+        "--baseline-score-root",
+        type=Path,
+        default=PROJECT_ROOT / "outputs/workbench/baseline-scores",
+        help="现有流程作答结果的评分目录",
     )
     parser.add_argument(
         "--training-root",
@@ -549,6 +588,21 @@ def main() -> int:
     train_list.add_argument("session_id")
     _funnel_help = "全部任务在闭环各环节的当前停点计数（只读快照，不发起计算）"
     sub.add_parser("funnel-report", help=_funnel_help, description=_funnel_help)
+    _pilot_status_help = "查看本机试点里程碑记录的状态（不写入）"
+    sub.add_parser("pilot-status", help=_pilot_status_help, description=_pilot_status_help)
+    _pilot_export_help = "导出本机试点里程碑记录为 CSV（仅允许的字段，stdout 纯文本）"
+    sub.add_parser("pilot-export", help=_pilot_export_help, description=_pilot_export_help)
+    _pilot_record_help = "手动记一个试点里程碑（需设置 TUNESMITH_PILOT_MILESTONES=1）"
+    pilot_record = sub.add_parser(
+        "pilot-record", help=_pilot_record_help, description=_pilot_record_help
+    )
+    pilot_record.add_argument("--scope", required=True, help="里程碑所属任务的本地标识")
+    pilot_record.add_argument(
+        "--stage",
+        required=True,
+        choices=list(STAGES),
+    )
+    pilot_record.add_argument("--event", required=True, choices=list(EVENTS))
     _task_spec_help = (
         "汇编既有确认记录生成任务规约只读投影（业务目标/答案语义/评分口径/验收标准/时间约束），"
         "不写任何状态"
@@ -634,6 +688,87 @@ def main() -> int:
     suite_freeze.add_argument("--revision", type=int, required=True)
     suite_show = sub.add_parser("suite-show", help="查看固定题集的来源、题数与摘要")
     suite_show.add_argument("suite_id")
+    baseline_export = sub.add_parser(
+        "baseline-export", help="导出固定开发题的输入，供现有流程或表格作答后对照"
+    )
+    baseline_export.add_argument("suite_id")
+    baseline_export.add_argument("--session-id", help="同时核对任务仍与这套题集一致")
+    baseline_export.add_argument("--revision", type=int)
+    baseline_export.add_argument(
+        "--scorer",
+        choices=["classification_exact", "json_fields_exact", "open_review"],
+        default=None,
+        help="对照时使用的评分规则；默认采用当前任务的业务规则",
+    )
+    baseline_export.add_argument("--max-new-tokens", type=int, default=256)
+    baseline_export.add_argument(
+        "--keep-whitespace", action="store_true", help="评分前不去掉答案两端空白"
+    )
+    baseline_show = sub.add_parser("baseline-show", help="核对一份开发题导出是否仍有效")
+    baseline_show.add_argument("export_id")
+    baseline_import = sub.add_parser(
+        "baseline-import", help="导入对某份开发题导出的作答结果（case_id,prediction）"
+    )
+    baseline_import.add_argument("export_id")
+    baseline_import.add_argument("path", type=Path)
+    baseline_import.add_argument("--label", default="", help="说明这份结果来自哪里")
+    baseline_import.add_argument(
+        "--allow-incomplete",
+        action="store_true",
+        help="明确接受缺题或空答案的结果，仍按全部题目计算",
+    )
+    sub.add_parser("baseline-list", help="列出已保存的现有流程作答结果")
+    baseline_score = sub.add_parser(
+        "baseline-score", help="按工作台评分规则给一份已导入的现有流程结果评分"
+    )
+    baseline_score.add_argument("import_id")
+    sub.add_parser("baseline-scores", help="列出已保存的现有流程评分")
+    decision_save = sub.add_parser("decision-save", help="记下训练前的一次决定及理由和依据")
+    decision_save.add_argument("--session-id", required=True)
+    decision_save.add_argument("--revision", type=int, required=True)
+    decision_save.add_argument("--outcome", required=True, choices=list(OUTCOMES), help="决定")
+    decision_save.add_argument("--reason", required=True, help="理由")
+    decision_save.add_argument("--score-id", help="作为依据的现有流程评分")
+    decision_save.add_argument("--intended", help="试验想验证什么")
+    decision_save.add_argument("--target", help="成功标准的目标，由使用者写明")
+    decision_save.add_argument("--missing-item", help="证据不足时：缺什么")
+    decision_save.add_argument("--next-check", help="证据不足时：下一步核查")
+    decision_save.add_argument("--regression", help="不能接受的退步")
+    decision_save.add_argument("--candidate-minutes", type=float, help="成本假设：候选每条分钟")
+    decision_save.add_argument(
+        "--candidate-review-rate", type=float, help="成本假设：候选每条需人工复核的比例"
+    )
+    sub.add_parser("decision-show", help="查看一个任务最近一次训练前决定")
+    decision_show = sub.add_parser("decision-latest", help="查看一个任务最近一次训练前决定")
+    decision_show.add_argument("--session-id", required=True)
+    decision_show.add_argument("--revision", type=int, required=True)
+    decision_list = sub.add_parser("decision-list", help="列出一个任务的全部训练前决定")
+    decision_list.add_argument("--session-id", required=True)
+    decision_list.add_argument("--revision", type=int, required=True)
+    baseline_rule = sub.add_parser(
+        "baseline-rule", help="不装模型：用一条规则作答开发题，并按同一规则评分"
+    )
+    baseline_rule.add_argument("export_id")
+    baseline_rule.add_argument("pattern", help="正则表达式，例如 GD-[0-9]{3}")
+    baseline_compare = sub.add_parser(
+        "baseline-compare", help="把现有流程结果与同题、同评分规则的模型评测报告并列"
+    )
+    baseline_compare.add_argument("score_id")
+    baseline_compare.add_argument("--evaluation-id", help="开发对照用的模型评测报告")
+    baseline_compare.add_argument("--model-label", help="报告中的候选模型名称，默认末位模型")
+    baseline_cost = sub.add_parser(
+        "baseline-cost", help="按同一工作量和周期折算现有流程与候选做法的成本"
+    )
+    baseline_cost.add_argument("--items", type=int, required=True, help="周期内处理条数")
+    baseline_cost.add_argument("--period", default="月", choices=list(PERIODS))
+    for side, title in (("current", "现有流程"), ("candidate", "候选做法")):
+        for flag, _, help_text in COST_INPUTS:
+            baseline_cost.add_argument(
+                f"--{side}-{flag}",
+                type=float,
+                default=None,
+                help=f"{title}：{help_text}（不填表示未提供）",
+            )
     iteration_propose = sub.add_parser(
         "iteration-propose", help="根据父轮评测提出待确认的改进假设和变更"
     )
@@ -1159,6 +1294,222 @@ def main() -> int:
             for line in summarize_suite(result):
                 print(line, file=sys.stderr)
             return 0
+        if args.command in {"baseline-score", "baseline-scores", "baseline-rule"}:
+            from src.workbench.baseline_import import BaselineImportService
+            from src.workbench.baseline_scoring import BaselineScoringService, score_lines
+
+            imports = BaselineImportService(
+                args.import_root, args.suite_root, exports_root=args.export_root
+            )
+            scoring = BaselineScoringService(args.baseline_score_root)
+            if args.command == "baseline-scores":
+                result = scoring.list_scores()
+            elif args.command == "baseline-rule":
+                from src.workbench.rule_baseline import answer_with_rule, rule_summary
+
+                outcome = answer_with_rule(imports, scoring, args.export_id, args.pattern)
+                print(rule_summary(outcome), file=sys.stderr)
+                for problem in outcome["problems"]:
+                    print(f"  {problem}", file=sys.stderr)
+                result = {
+                    key: outcome[key] for key in ("pattern", "expected_count", "counts", "problems")
+                }
+                result["import_id"] = outcome["import"]["import_id"]
+                result["score"] = outcome["score"]
+            else:
+                result = scoring.score(imports, args.import_id)
+            if args.command != "baseline-scores":
+                for line in score_lines(result.get("score", result)):
+                    print(line, file=sys.stderr)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command in {"decision-save", "decision-latest", "decision-list"}:
+            # 训练前的决定：本机记录，启动不了任何任务；stdout 为 JSON，stderr 人话行。
+            from src.workbench.pretraining_decision import (
+                PretrainingDecisionService,
+                decision_lines,
+            )
+
+            service = IntakeService(args.store)
+            session = service.load(args.session_id)
+            if session.revision != args.revision:
+                raise ValueError(f"任务已更新到 revision {session.revision}，请刷新后重试。")
+            decisions = PretrainingDecisionService(
+                args.decision_root,
+                scoring_root=args.scoring_root,
+                scores_root=args.baseline_score_root,
+                suites_root=args.suite_root,
+                imports_root=args.import_root,
+                exports_root=args.export_root,
+            )
+            if args.command == "decision-save":
+                assumptions = {
+                    key: value
+                    for key, value in (
+                        ("candidate_minutes_per_item", args.candidate_minutes),
+                        ("candidate_review_rate", args.candidate_review_rate),
+                    )
+                    if value is not None
+                }
+                result = decisions.save(
+                    session,
+                    {
+                        "outcome": args.outcome,
+                        "reason": args.reason,
+                        "evidence": {"score_id": args.score_id} if args.score_id else None,
+                        "intended_improvement": args.intended,
+                        "target": args.target,
+                        "missing_item": args.missing_item,
+                        "next_check": args.next_check,
+                        "unacceptable_regression": args.regression,
+                        "cost_assumptions": assumptions or None,
+                    },
+                )
+            elif args.command == "decision-latest":
+                result = decisions.latest(session)
+                if result is None:
+                    raise ValueError("这个任务还没有训练前的决定。")
+            else:
+                result = decisions.list_decisions(session)
+            for record in result if isinstance(result, list) else [result]:
+                for line in decision_lines(record):
+                    print(line, file=sys.stderr)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "baseline-compare":
+            from src.workbench.baseline_import import BaselineImportService
+            from src.workbench.baseline_scoring import (
+                BaselineScoringService,
+                comparison_lines,
+            )
+            from src.workbench.business_evaluation import BusinessEvaluationService
+
+            imports = BaselineImportService(
+                args.import_root, args.suite_root, exports_root=args.export_root, read_only=True
+            )
+            scoring = BaselineScoringService(args.baseline_score_root, read_only=True)
+            score = scoring.load(args.score_id)
+            imported = imports.load(score["import_id"], verify_source=True)
+            if any(
+                imported[key] != score[key] for key in ("suite_id", "export_id", "task", "protocol")
+            ):
+                raise ValueError("对照评分与原始作答不一致。")
+            report = None
+            if args.evaluation_id:
+                report = BusinessEvaluationService(args.evaluation_root).get_report(
+                    args.evaluation_id
+                )
+            result = scoring.compare(args.score_id, report, model_label=args.model_label)
+            for line in comparison_lines(result):
+                print(line, file=sys.stderr)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "baseline-cost":
+            from src.workbench.workload_cost import CostOption, compare_workload_cost, cost_lines
+
+            def option(side: str, label: str) -> CostOption:
+                values = {
+                    field: getattr(args, f"{side}_{flag}".replace("-", "_"))
+                    for flag, field, _ in COST_INPUTS
+                }
+                return CostOption(side, label, **values)
+
+            result = compare_workload_cost(
+                args.items,
+                args.period,
+                [option("current", "现有流程"), option("candidate", "候选做法")],
+                current="current",
+                candidate="candidate",
+            )
+            for line in cost_lines(result):
+                print(line, file=sys.stderr)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command in {"baseline-import", "baseline-list"}:
+            from src.workbench.baseline_import import BaselineImportService
+
+            imports = BaselineImportService(
+                args.import_root, args.suite_root, exports_root=args.export_root
+            )
+            if args.command == "baseline-list":
+                result = imports.list_imports()
+            else:
+                data = args.path.read_bytes()
+                preview = imports.preview(args.export_id, args.path.name, data)
+                summary = (
+                    f"共 {preview['expected_count']} 道开发题："
+                    f"已对齐 {preview['aligned_count']}，空答案 {preview['blank_count']}，"
+                    f"缺 {preview['missing_count']}。"
+                )
+                print(summary, file=sys.stderr)
+                for line in preview["problems"]:
+                    print(line, file=sys.stderr)
+                print("只保存逐题预测，不改动训练记录，也不作为模型来源证明。", file=sys.stderr)
+                result = imports.save(
+                    args.export_id,
+                    args.path.name,
+                    data,
+                    allow_incomplete=args.allow_incomplete,
+                    label=args.label,
+                )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command in {"baseline-export", "baseline-show"}:
+            from src.workbench.baseline_export import BaselineExportService
+            from src.workbench.business_evaluation import (
+                EvaluationProtocol,
+                default_evaluation_protocol,
+            )
+            from src.workbench.evaluation_suites import verify_suite
+
+            exports = BaselineExportService(args.export_root)
+            if args.command == "baseline-show":
+                result = exports.load(args.export_id, args.suite_root)
+            else:
+                reference = {"root": str(args.suite_root), "suite_id": args.suite_id}
+                try:
+                    suite = verify_suite(reference)
+                except OSError as exc:
+                    raise ValueError("找不到这套固定评测题，请先冻结开发与最终测试题。") from exc
+                session = None
+                if args.session_id:
+                    session = service.load(args.session_id)
+                    if args.revision is None or session.revision != args.revision:
+                        raise ValueError("任务已更新，请读取最新 revision 后重试。")
+                else:
+                    name = suite["anchor_dataset"]["name"]
+                    if name.startswith("intake-"):
+                        session = service.load(name.removeprefix("intake-"))
+                default = default_evaluation_protocol(session) if session else None
+                scorer = args.scorer or (default.scorer if default else None)
+                if scorer is None:
+                    raise ValueError("请通过 --session-id 指定当前任务或明确填写 --scorer。")
+                fields: tuple[str, ...] = ()
+                if scorer == "json_fields_exact":
+                    recipe = session.analysis.recipe if session and session.analysis else None
+                    fields = tuple(target.label for target in recipe.targets) if recipe else ()
+                    if not fields:
+                        raise ValueError("结构化评分需要当前任务的业务字段。")
+                result = exports.export(
+                    reference,
+                    EvaluationProtocol(
+                        scorer=scorer,
+                        fields=fields,
+                        max_new_tokens=args.max_new_tokens,
+                        strip_whitespace=not args.keep_whitespace,
+                    ),
+                    session=session,
+                )
+                for note in result["notes"]:
+                    print(note, file=sys.stderr)
+                print(
+                    f"导出 {result['expected_count']} 道开发题的输入，只含 case_id、instruction、input 三列；参考答案与最终测试题不导出。",
+                    file=sys.stderr,
+                )
+                if result.get("spreadsheet_note"):
+                    print(result["spreadsheet_note"], file=sys.stderr)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
         if args.command == "eval-analyze":
             from src.agent.evaluation import assess_evaluation
             from src.workbench.business_evaluation import BusinessEvaluationService
@@ -1296,6 +1647,25 @@ def main() -> int:
 
             for line in summarize_comparison(result):
                 print(line, file=sys.stderr)
+            return 0
+        if args.command in {"pilot-status", "pilot-export", "pilot-record"}:
+            # 试点里程碑：可选的本机记录。stdout 为状态 JSON 或 CSV 文本；
+            # 写入失败只体现在返回码，不抛到调用方。
+            from src.workbench.pilot_milestones import PilotMilestones, summarize_milestone
+
+            # Loading reads only; nothing is written unless a record succeeds.
+            milestones = PilotMilestones(Path(args.store).parent / "pilot")
+            if args.command == "pilot-export":
+                print(milestones.export_csv(), end="")
+                return 0
+            if args.command == "pilot-record":
+                outcome = milestones.record(args.scope, args.stage, args.event)
+                print(json.dumps(outcome, ensure_ascii=False, indent=2))
+                for line in summarize_milestone(outcome):
+                    print(line, file=sys.stderr)
+                return 0 if outcome["status"] in {"recorded", "duplicate"} else 2
+            status = milestones.status()
+            print(json.dumps(status, ensure_ascii=False, indent=2))
             return 0
         if args.command == "funnel-report":
             # 过程漏斗快照:北极星「度量体系」的停点计数。stdout 纯 JSON,

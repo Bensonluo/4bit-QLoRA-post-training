@@ -136,6 +136,30 @@ def verify_generation_token_proof(row: dict, protocol: dict) -> None:
         raise ValueError("生成 token 的 EOS、停止或截断证据不一致。")
 
 
+def default_evaluation_protocol(session: IntakeSession) -> EvaluationProtocol | None:
+    """Select the built-in judging rule for the confirmed answer format."""
+    recipe = session.analysis.recipe if session.analysis is not None else None
+    if recipe is None:
+        return None
+    if recipe.output_format == "json":
+        return EvaluationProtocol(
+            "json_fields_exact", fields=tuple(target.label for target in recipe.targets)
+        )
+    if len(recipe.targets) == 1:
+        target = recipe.targets[0]
+        if target.value_kind == "categorical":
+            return EvaluationProtocol("classification_exact")
+        if target.value_kind == "unspecified":
+            from src.workbench.baseline_analysis import infer_task_archetype
+
+            archetype = infer_task_archetype(
+                session, target.column, [field.column for field in recipe.inputs]
+            )
+            if archetype["archetype"] == "extraction":
+                return EvaluationProtocol("classification_exact")
+    return EvaluationProtocol("open_review")
+
+
 def protocol_settings(protocol: EvaluationProtocol) -> dict:
     """Preserve existing built-in protocol identities when no custom rule is attached."""
     value = asdict(protocol)

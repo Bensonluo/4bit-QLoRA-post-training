@@ -401,10 +401,10 @@ def test_successful_training_compares_complete_outputs_and_marks_open_tasks(
     )
 
     class EvaluationFixture:
-        def __init__(self, root):
+        def __init__(self, root, *, read_only=False):
             self.load_errors = [{"evaluation_id": "b" * 32, "reason": "业务指标与全量评测行不一致"}]
 
-        def list_reports(self, dataset_version=None, purpose=None):
+        def list_reports(self, dataset_version=None, purpose=None, suite_id=None):
             return reports
 
         def compare(self, current, models, protocol):
@@ -957,7 +957,7 @@ def test_gguf_same_question_action_runs_existing_task_and_displays_own_results(
         def __init__(self, root):
             self.load_errors = []
 
-        def list_reports(self, dataset_version=None, purpose=None):
+        def list_reports(self, dataset_version=None, purpose=None, suite_id=None):
             return reports
 
         def compare(self, current, models, protocol):

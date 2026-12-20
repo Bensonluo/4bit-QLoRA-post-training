@@ -2,7 +2,7 @@
 
 [Roadmap](roadmap.md) · [Ticket queue](development-plan.md) · [Receipts](receipts.md) · [Pilot worksheet](pilot.md)
 
-**Status** — A1–A5 accepted after independent engineering review and corrections. The final non-slow unit suite passed 4,283 tests with three skips. See the [review receipt](receipts.md). A6, subsequent tickets and human validation remain pending. The implementing model supplies evidence, and the final reviewer checks the resulting tree, including untracked additions and significant tests. Keep engineering quality, actual runtime behavior and real human use as three separate verdicts.
+**Status** — A1–A6 and B1–B5 accepted after independent engineering review and corrections. The integrated non-slow unit regression passed 4,399 tests with three skips; two later focused regression cases also passed. V01–V06 have engineering evidence. See the [review receipt](receipts.md). C1–D3 are one remaining implementation assignment for a single final independent review; real human validation remains pending. The implementing model supplies evidence, and the final reviewer checks the resulting tree, including untracked additions and significant tests. Keep engineering quality, actual runtime behavior and real human use as three separate verdicts.
 
 ## Baseline and handoff
 
@@ -17,9 +17,9 @@ The final reviewer should start from the current working tree and the [receipts]
 | V01 | A1–A3 | Run the [late-field fixture](delivery/01-inputs.md#fixture) via custom upload and service calls. Rename the suspect column. Try a legitimate post-closure task. | Unconfirmed late inputs cannot silently pass. Excluding the field exposes eight conflicts. A confirmed legitimate use remains possible. |
 | V02 | A2–A3 | Change the mapping after pairing, then submit from an old tab and attempt a direct launch. Reopen an old snapshot and all three demos. | Stale authorization fails, history is readable, normal zero-key paths still work. |
 | V03 | A4 | Prepare capacity/request pairs of 64/256, 64/64 and 256/256. Test manual and recommended execution and a stale prepared run. | Known overflow stops before the worker. Valid open-response training still produces a real adapter and manifest. |
-| V04 | A5–A6 | Return to one real task at both screen sizes. Repeat with empty, unreadable and read-only states. Refresh and revisit after revision. | First-screen resume, correct task, no duplicate event, no business content in the optional event export. |
-| V05 | B1–B3 | Export frozen development inputs using train/test sentinels. Reorder predictions, omit one, duplicate one, substitute a foreign ID and change a scorer. | No protected values escape. Invalid identities cannot replace a valid result. Two right, one wrong and one missing score 2/4. |
-| V06 | B4–B5 | Use an adequate current rule with no weights installed. Save a stop decision. Try a weak rule and choose a small trial. Reload and change input meaning. | The user can stop without compute. The trial follows normal approvals. Costs have comparable units and missing data stays visible. Old decisions are historical. |
+| V04 | A5–A6 | Return to one real task at both screen sizes. Repeat with empty, unreadable and read-only states. Refresh, exit and explicitly resume; revisit after revision and replay concurrent store writes. | First-screen resume, correct task, no duplicate or false return events, no business content in the optional event export. |
+| V05 | B1–B3 | Export frozen development inputs using train/test sentinels. Reorder predictions, omit one, return a blank answer, duplicate one, substitute a foreign ID and change a scorer. Try a final-test report and select a specific candidate. | No protected values escape. Invalid identities cannot replace a valid result. Two right, one wrong and one missing score 2/4; blanks and omissions reconcile and final-test evidence is refused. |
+| V06 | B4–B5 | Use an adequate current rule with no weights installed. Save a stop decision. Try a weak rule and choose a small trial. Reload and change input meaning. Try a score from another task, and reopen a decision containing a complete cost account. | The user can stop without compute. The trial follows normal approvals. Currency and time stay separate, missing data stays visible and the cited cost is recoverable. Old decisions are historical. |
 | V07 | C1–C2 | Use two tasks with the same title. Move from the overview to both evidence pages, switch sources, corrupt one report and reload. | Full identity is preserved. A prior or domain record cannot certify this task. Public evidence stays read-only. |
 | V08 | C3 | Replay 81 to 86 correct out of 100 with nine fixes and four regressions. Swap sides, change the protocol, include truncation and manual cases. | Regressions are inspectable. Counts reconcile, failures stay in scope and incomparable runs receive no unqualified gain. |
 | V09 | C4 | Use eight successful test cases in two independent groups with a minimum of three. Repeat with unknown groups and old criteria. | Insufficient evidence when a required group threshold is unmet or unverifiable. No retroactive change to historical decisions or test exposure. |
@@ -55,11 +55,13 @@ HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 venv/bin/python -m pytest -q --no-cov \
   tests/unit/test_iterations.py tests/unit/test_learnability_probe.py
 ```
 
-Run the documentation contract and the full local unit suite before the final engineering verdict. Check any new scripts and environment requirements against the repository instructions before execution. No external paid-model calls or infrastructure changes are part of this review.
+Run the documentation contract and the full local non-slow unit suite before the final engineering verdict. Record the scope of slow-marked tests separately. Check any new scripts and environment requirements against the repository instructions before execution. No external paid-model calls or infrastructure changes are part of this review.
 
 ```sh
 venv/bin/python -m pytest -q --no-cov tests/unit/test_readme_alignment.py
-HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 venv/bin/python -m pytest -q --no-cov tests/unit
+HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 TRANSFORMERS_OFFLINE=1 venv/bin/python -m pytest -q --no-cov --tb=short -m 'not slow' tests/unit
+venv/bin/python -m ruff check .
+venv/bin/python -m ruff format --check .
 git diff --check
 git status --short
 ```
