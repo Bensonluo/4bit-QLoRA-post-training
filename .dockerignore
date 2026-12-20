@@ -11,7 +11,8 @@ outputs
 models
 mlruns
 logs
-docs/assets
+docs
+**/docs
 **/*.safetensors
 **/*.bin
 **/*.pt

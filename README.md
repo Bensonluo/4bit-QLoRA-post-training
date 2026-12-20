@@ -4,7 +4,7 @@
 
 **A local workbench for deciding whether to fine-tune, comparing model changes, and handing off a specific model with its evidence.**
 
-Designed for small teams and individual practitioners: confirm what inputs are available, compare the current process on fixed development cases, and record whether to keep it, run a small training trial, or collect more evidence. When training is worthwhile, review regressions, independently test the chosen model, and carry verified corrections into a new data version. Optional BYOK analysis and local training support the workflow. [Product goals](docs/plans/north-star.md) · [Agent setup](docs/agent-setup.md) · [Validation records](docs/validation/)
+Designed for small teams and individual practitioners: confirm what inputs are available, compare the current process on fixed development cases, and record whether to keep it, run a small training trial, or collect more evidence. When training is worthwhile, review regressions, independently test the chosen model, and carry verified corrections into a new data version. Optional BYOK analysis and local training support the workflow.
 
 * formerly "4-bit QLoRA Post-Training Framework"
 
@@ -18,9 +18,9 @@ Designed for small teams and individual practitioners: confirm what inputs are a
 [![Qwen3](https://img.shields.io/badge/Qwen3-0.6B--14B-6D4AAE)](https://github.com/QwenLM/Qwen)
 [![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-FF4B4B)](https://streamlit.io/)
 
-<img src="docs/assets/dashboard.gif" alt="Zero-key demo journey in the real UI: built-in demo task → basic analysis → contrast pairing check → sample confirm → full-data validation → blind label verification → train/val/test partitions → tokenizer preflight passed" width="80%">
+<img src="assets/dashboard.jpg" alt="TuneSmith dashboard showing the built-in fictional example tasks" width="80%">
 
-*Zero-key demo journey, auto-recorded from the real dashboard — the built-in **fictional** after-sales-ticket task passing every semantic-safety gate with **no API key**. [Recording Guide](#how-the-hero-gif-was-captured--and-how-to-regenerate-it) explains how it was captured and how to regenerate.*
+*Explore the built-in fictional examples and start a task without an API key.*
 
 </div>
 
@@ -94,9 +94,7 @@ Use **任务总览** to resume, **目标与数据** for the task and its decisio
 | One authorized OOM recovery | A single technical retry (smaller micro-batch + more grad accumulation, or gradient checkpointing) is tied to the same business round and recorded as such — no silent re-runs passed off as evidence |
 | Honest evidence | Generation failures and truncations stay in the denominator; open-ended tasks stay "pending business review" instead of getting a fake accuracy; a round can conclude `insufficient_evidence` |
 
-**Status (2026-12-20):** all 20 planned engineering tickets passed independent review. The offline non-slow regression recorded 4,530 passed and 3 skipped. Local synthetic checks included actual LoRA training, an independent acceptance result of insufficient evidence, reviewed correction revisions, and a GGUF runtime check whose output was truncated. Earlier Qwen3 and GLM records remain in [`docs/validation/`](docs/validation/). Real-user pilot results and business benefit remain unverified. [Acceptance details](docs/plans/acceptance.md#independent-final-review).
-
-📖 [North star & product goals](docs/plans/north-star.md) · [Agent setup (BYOK)](docs/agent-setup.md) · [Long-tail adapters & sandbox](docs/agent-adapters.md) · [Business evaluation & bad-case evidence](docs/business-evaluation.md)
+**Status (2026-12-20):** all 20 planned engineering tickets passed independent review. The offline non-slow regression recorded 4,530 passed and 3 skipped. Local synthetic checks included actual LoRA training, an independent acceptance result of insufficient evidence, reviewed correction revisions, and a GGUF runtime check whose output was truncated. Real-user pilot results and business benefit remain unverified.
 
 ---
 
@@ -149,7 +147,12 @@ review and evidence-based next-step advice. Returning later, reopen **任务总�
 continue the same task or review a new correction batch on **目标与数据**; use
 **模型试用** to try an exported model, and read the delivery handoff to keep the
 development decision, independent acceptance and exported-artifact check
-separate. See [Agent setup and workflow](docs/agent-setup.md).
+separate.
+
+To use the optional Agent, open **目标与数据** and expand **分析模型设置**.
+Choose a provider, enter its API address, a tool-capable model and your API key,
+then test the connection. The key stays in the current session; sending task data
+to a remote service requires your consent. Basic analysis works without a key.
 
 **First time / no API key?** Expand 「第一次使用？用内置演示任务开始」 on the
 new-task screen — one click creates a fictional after-sales-ticket task whose
@@ -165,8 +168,7 @@ hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B
 In China, run `export HF_ENDPOINT=https://hf-mirror.com` first (if downloads still
 fail with the mirror set, try `https://huggingface.co` once — some networks redirect
 the mirror to the official hub). Models downloaded
-to `models/` are auto-discovered in the 「本机已准备的候选模型」 list — see
-[Agent setup and workflow](docs/agent-setup.md) for the full local-model guide.
+to `models/` are auto-discovered in the 「本机已准备的候选模型」 list. Tokenizer checks need the tokenizer files; training and the optional learnability probe require the full model weights.
 
 This workflow is under active development. Local execution has been verified on
 fictional data, including a second improvement round and a separate final
@@ -177,7 +179,7 @@ remain open. Existing Training Lab presets are also available for prepared datas
 
 Don't want to install? **[Try the dashboard online →](https://benluo.art/qlora-dashboard/)**
 
-The hosted instance runs the **same Streamlit frontend** (`ui/app.py`) in **read-only display mode**, including 🧩 **Goal & Data**. Browse the built-in example preview and recorded local validation results. The cloud instance has no GPU and does not execute training, model inference, uploads or external Agent calls. Run it locally with Option 1 for the full workflow. Deployment instructions: [Cloud display](deploy/README.md).
+The hosted instance runs the **same Streamlit frontend** (`ui/app.py`) in **read-only display mode**, including 🧩 **Goal & Data**. Browse the built-in example preview and any available historical results. The cloud instance has no GPU and does not execute training, model inference, uploads or external Agent calls. Run it locally with Option 1 for the full workflow. Deployment instructions: [Cloud display](deploy/README.md).
 
 ### Option 3: CLI training
 
@@ -301,8 +303,6 @@ torchrun --nproc_per_node=8 scripts/train_sft_distributed.py \
 
 Runs single-GPU → DDP → FSDP → ZeRO-2 → ZeRO-3 and logs throughput + memory. Paste (sanitized) results into [`benchmark/README.md`](benchmark/README.md).
 
-📖 **Full guide**: [`docs/distributed_training_guide.md`](docs/distributed_training_guide.md) — FSDP vs DeepSpeed, strategy selection, QLoRA caveats, multi-node setup, troubleshooting.
-
 ---
 
 ## 🗂️ Model Registry (Lifecycle & Lineage)
@@ -355,8 +355,6 @@ python scripts/registry_cli.py transition \
 python scripts/registry_cli.py info \
     --model-name Qwen3-1.7B-QLoRA --version 3
 ```
-
-📖 **Full guide**: [`docs/model_registry_guide.md`](docs/model_registry_guide.md) — lifecycle, lineage, troubleshooting. Includes 3 tracking bug fixes (DPO callback mount, double-write removal, lineage link).
 
 ---
 
@@ -443,7 +441,6 @@ TuneSmith/
 ├── domains/                # Self-contained domain modules
 ├── scripts/                # CLI entry points (train/eval/merge)
 ├── notebooks/              # Educational Jupyter notebooks
-├── docs/                   # Theory + tutorials
 └── tests/                  # Unit + integration tests
 ```
 
@@ -516,16 +513,16 @@ python scripts/launch_dashboard.py  # Starts both MLflow + Streamlit
 
 ## 🗺️ Roadmap
 
-The [90-day product roadmap](docs/plans/roadmap.md) focuses on verifying inputs, comparing the current process before training, reviewing regressions and testing real adoption. See the [development queue](docs/plans/development-plan.md), [independent acceptance checklist](docs/plans/acceptance.md) and [pilot worksheet](docs/plans/pilot.md). The checkmarks below track engineering coverage. External validation is tracked separately.
+The roadmap focuses on verifying inputs, comparing the current process before training, reviewing regressions and testing real adoption. The checkmarks below track engineering coverage; real-world validation remains open.
 
-**Core line — from business goal to verified fine-tuning** ([north star](docs/plans/north-star.md)):
+**Core line — from business goal to verified fine-tuning**:
 
 - [x] P0 · Goal + sample analysis: joint diagnosis, clarifying questions, data recipe with real previews
 - [x] P1 · Data pipeline: multi-source composition, sandboxed long-tail adapters, full-data validation, grouped partitions, tokenizer preflight
 - [x] P2 · First training round: agent-recommended plans, local training, baseline/adapter comparison on the same dev set, one authorized OOM recovery
 - [x] P3 · Second round & acceptance: bad-case evidence, frozen eval suites, hypothesis-driven data revision, base/parent/round comparison, adopt-iterate-stop decisions, final acceptance on held-out test
 - [ ] P0–P3 on real customer tasks (all stages above are technically verified end-to-end on fictional data; real business acceptance is the open milestone)
-- [ ] P4 · On demand: DPO/GRPO through the same goal→data loop, external API models in comparisons, and broader validation of the [existing time-based splits](docs/business-evaluation.md) on real forecasting tasks
+- [ ] P4 · On demand: DPO/GRPO through the same goal→data loop, external API models in comparisons, and broader validation of the existing time-based splits on real forecasting tasks
 
 **Platform foundation (shipped):**
 
@@ -569,7 +566,7 @@ If this project helped you fine-tune on budget hardware, please ⭐ star the rep
 
 **面向小团队与个人使用者的本地微调决策工作台** — 从业务目标和样例数据出发，确认预测时可用的输入，以零密钥基础分析或可选的 BYOK Agent 检查数据和监督语义；在固定开发题上比较现有流程，决定继续现有流程、尝试训练还是补充证据。需要训练时，可进行本地微调、查看退步与改进、独立验收，并将人工纠正审阅后纳入新数据版本。
 
-> 当前状态：计划内 20 项工程任务已通过独立验收；离线非慢速回归 4,530 通过、3 跳过。合成数据演练覆盖真实 LoRA 训练、独立验收、纠正回流及 GGUF 运行核验，其中 GGUF 输出发生截断并如实记录。真实用户试点和业务收益仍待验证。详见[验收报告](docs/plans/acceptance.md#independent-final-review)。
+> 当前状态：计划内 20 项工程任务已通过独立验收；离线非慢速回归 4,530 通过、3 跳过。合成数据演练覆盖真实 LoRA 训练、独立验收、纠正回流及 GGUF 运行核验，其中 GGUF 输出发生截断并如实记录。真实用户试点和业务收益仍待验证。
 
 ### 核心亮点
 
@@ -603,7 +600,7 @@ python scripts/launch_dashboard.py
 hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B
 ```
 
-国内网络先执行 `export HF_ENDPOINT=https://hf-mirror.com`;已经设着镜像仍失败(日志里有 `LocalEntryNotFoundError`),就换成 `https://huggingface.co` 试一次。下载到 `models/` 后,「用当前数据微调模型」区的「本机已准备的候选模型」会自动发现它;准备本地模型的完整说明见 [Agent setup and workflow](docs/agent-setup.md)。
+国内网络先执行 `export HF_ENDPOINT=https://hf-mirror.com`;已经设着镜像仍失败(日志里有 `LocalEntryNotFoundError`),就换成 `https://huggingface.co` 试一次。下载到 `models/` 后,「用当前数据微调模型」区的「本机已准备的候选模型」会自动发现它;训练和可选的可学性探针需要完整模型权重；tokenizer 预检只需 tokenizer 文件。
 
 ### 显存参考
 
@@ -618,14 +615,3 @@ hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B
 > 💡 国内用户加镜像:`export HF_ENDPOINT=https://hf-mirror.com`;设了仍失败就换 `https://huggingface.co` 试一次(有的网络下镜像站会整站跳转)。
 
 ---
-
-<details>
-<summary>🎬 Demo Recording Guide (for maintainers)</summary>
-
-### How the hero GIF was captured — and how to regenerate it
-
-The current `docs/assets/dashboard.gif` was **auto-recorded from the real UI** (nothing staged): launch the dashboard locally, expand 「第一次使用？用内置演示任务开始」, create the built-in demo task, then drive the whole zero-key journey — basic analysis, contrast pairing check (two consecutive correct rounds), sample confirm, built-in demo full-data validation, blind label verification (5/5), partition materialization (train 8 / val 1 / test 1), and the tokenizer preflight with a locally cached model. One viewport screenshot per step is kept in `docs/assets/frames/` (01-entry … 11-preflight-passed); Pillow re-assembles them into the GIF.
-
-To regenerate after UI changes: re-capture the frames, re-run the assembly, and keep two invariants — the result stays **under 5MB**, and the hero caption stays honest about what the clip actually shows (fictional data, zero key).
-
-</details>

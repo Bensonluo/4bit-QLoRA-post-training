@@ -30,7 +30,9 @@ def edit_r148(root, change):
 
 def assert_available(root, expected_ids, error_ids, *, group_counts=None):
     entries, errors = showcase.available_history_catalog(root)
-    original = {entry["id"]: entry for entry in showcase.history_catalog(ROOT)}
+    original = (
+        {entry["id"]: entry for entry in showcase.history_catalog(ROOT)} if expected_ids else {}
+    )
     assert [entry["id"] for entry in entries] == expected_ids
     # Rewritten shared JSON has a new source hash; every other healthy field
     # must still be exactly the original catalog record.

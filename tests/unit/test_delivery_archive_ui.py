@@ -122,9 +122,10 @@ def test_unreadable_delivery_hides_private_exception_and_keeps_local_navigation(
 def test_missing_delivery_file_does_not_expose_actual_server_path(tmp_path):
     page = AppTest.from_function(render_delivery, args=(tmp_path,)).run()
     assert_clean(page)
-    warnings = " ".join(item.value for item in page.warning)
-    assert "公开交付档案暂不可读或核验失败" in warnings
-    assert str(tmp_path) not in warnings
+    assert not page.warning
+    captions = " ".join(item.value for item in page.caption)
+    assert "当前没有可展示的公开交付档案" in captions
+    assert str(tmp_path) not in captions
     assert not list(tmp_path.iterdir())
 
 

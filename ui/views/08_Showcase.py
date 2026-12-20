@@ -13,19 +13,27 @@ from ui.components.archive_cards import render_archive_cards
 from ui.components.showcase import render_history
 from ui.components.workspace import SHOWCASE_ROOT, open_examples
 from ui.showcase import available_history_catalog
+from ui.study_archive import ARCHIVE
 
 st.set_page_config(
     page_title="示例与历史 — TuneSmith", page_icon=":material/auto_stories:", layout="wide"
 )
-st.caption("EXPERIMENT ARCHIVE / 公开验证档案")
+st.caption("EXPERIMENT ARCHIVE / 历史记录")
 st.title("示例与历史")
-st.write("数据怎样进入模型，训练时发生了什么，导出的模型答得是否一样。这里保留完整过程。")
+st.write("浏览示例数据，以及本地可用的历史记录。")
 if st.button("浏览示例数据", key="archive-open-examples", icon=":material/table_view:"):
     open_examples()
 
 catalog, unavailable = available_history_catalog(SHOWCASE_ROOT)
-for item in unavailable:
-    st.warning(f"{item['title']}：{item['message']}（{item['sourcefile']}）")
+if (
+    catalog
+    or (SHOWCASE_ROOT / "docs/validation" / ARCHIVE).is_file()
+    or any(
+        (SHOWCASE_ROOT / "docs/validation" / item["sourcefile"]).is_file() for item in unavailable
+    )
+):
+    for item in unavailable:
+        st.warning(f"{item['title']}：{item['message']}（{item['sourcefile']}）")
 
 if not catalog:
     st.info("当前没有可读取的历史档案；仍可继续查看目标与数据。")

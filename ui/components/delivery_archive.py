@@ -32,8 +32,16 @@ def _recorded_timestamp(value: Any) -> str | None:
 
 def render_delivery_archive(root: Path, *, key_prefix: str = "registry-delivery") -> None:
     """Display verified public metadata without opening MLflow or model weights."""
-    from ui.showcase import load_showcase
+    from ui.showcase import R148_SOURCE, R149_SOURCE, load_showcase
+    from ui.study_archive import ARCHIVE
 
+    validation = root / "docs/validation"
+    if not any((validation / name).is_file() for name in (R149_SOURCE, R148_SOURCE, ARCHIVE)):
+        from ui.components.shell import display_navigation
+
+        st.caption("当前没有可展示的公开交付档案。")
+        display_navigation("可先查看目标与数据，或浏览虚构示例。", experiments=False)
+        return
     try:
         data = load_showcase(root)
     except (ValueError, OSError):

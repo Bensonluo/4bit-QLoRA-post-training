@@ -11,8 +11,13 @@ import streamlit as st
 
 
 def _load(root: Path) -> dict[str, Any] | None:
-    from ui.showcase import load_showcase
+    from ui.showcase import R148_SOURCE, R149_SOURCE, load_showcase
+    from ui.study_archive import ARCHIVE
 
+    validation = root / "docs/validation"
+    if not any((validation / name).is_file() for name in (R149_SOURCE, R148_SOURCE, ARCHIVE)):
+        st.caption("当前没有可展示的公开历史记录，可先浏览虚构示例。")
+        return None
     try:
         return load_showcase(root)
     except (ValueError, OSError):

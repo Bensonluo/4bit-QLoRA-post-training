@@ -145,9 +145,12 @@ def test_display_pages_offer_an_available_task_without_execution(monkeypatch, tm
     monkeypatch.setattr(adapters, "load_eval_data", lambda domain: [])
     page.switch_page(f"views/{page_path}").run()
     assert not page.exception
+    archive_available = (
+        ROOT / "docs/validation/complete-output-handoff-live-2026-10-22.json"
+    ).is_file()
     navigation_label = (
         "查看完整同题对照"
-        if page_path == "04_Registry.py"
+        if page_path == "04_Registry.py" and archive_available
         else "打开目标与数据"
         if page_path in {"01_Experiments.py", "02_Evaluation.py", "03_Model_Comparison.py"}
         else "查看目标与数据"
@@ -159,6 +162,8 @@ def test_display_pages_offer_an_available_task_without_execution(monkeypatch, tm
         assert not any(item.label == "⚡ 加载模型" for item in page.button)
     next(item for item in page.button if item.label == navigation_label).click().run()
     assert not page.exception
-    expected_title = "示例与历史" if page_path == "04_Registry.py" else session.goal
+    expected_title = (
+        "示例与历史" if page_path == "04_Registry.py" and archive_available else session.goal
+    )
     assert any(item.value == expected_title for item in page.title)
     assert service.load(session.session_id).revision == session.revision

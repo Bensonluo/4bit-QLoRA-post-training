@@ -153,9 +153,15 @@ def render_workspace() -> None:
 
         render_examples(SHOWCASE_ROOT)
 
+        from ui.showcase import R148_SOURCE, R149_SOURCE
+        from ui.study_archive import ARCHIVE
+
         st.subheader("从训练到交接，看一份完整记录")
-        st.caption("2026.10.22 · Qwen3-1.7B · Apple Silicon · 已公开的本地合成验证")
-        render_history_summary(SHOWCASE_ROOT, key_prefix="home-history")
+        validation = SHOWCASE_ROOT / "docs/validation"
+        if any((validation / name).is_file() for name in (R149_SOURCE, R148_SOURCE, ARCHIVE)):
+            render_history_summary(SHOWCASE_ROOT, key_prefix="home-history")
+        else:
+            st.caption("当前没有可展示的历史记录，可先浏览上方虚构示例。")
         if st.button(
             "打开历史档案",
             key="showcase-history",

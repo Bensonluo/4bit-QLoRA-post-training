@@ -188,6 +188,6 @@ def test_missing_public_assets_keep_local_task_entry_available(monkeypatch, tmp_
     page.run()
     assert_clean(page)
     assert any("示例数据暂不可读" in item.value for item in page.warning)
-    assert any("公开历史记录暂不可读" in item.value for item in page.warning)
+    assert any("当前没有可展示的历史记录" in item.value for item in page.caption)
     assert any(item.label == "创建业务任务" and not item.disabled for item in page.button)
     assert tree_snapshot(tmp_path) == {}
