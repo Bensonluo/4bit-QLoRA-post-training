@@ -15,6 +15,7 @@ import streamlit as st
 from src.workbench.intake_models import IntakeSession
 from src.workbench.intake_service import IntakeService
 from src.workbench.task_ids import short_task_id
+from src.workbench.task_next_action import TaskRecords, load_task_records
 from ui import config, runtime
 from ui.components.run_ids import RUN_STATUS_ZH, distinct_run_id_prefixes
 from ui.components.task_state import resume_label, resume_task, task_state
@@ -93,6 +94,13 @@ def render_workspace() -> None:
         sessions, corrupt = load_tasks()
     except (OSError, ValueError, sqlite3.Error):
         sessions, corrupt, failed = [], 0, True
+    # One read-only pass over the workbench stores for every visible task card.
+    task_records = TaskRecords()
+    if sessions:
+        try:
+            task_records = load_task_records(config.PROJECT_ROOT, sessions=sessions, read_only=True)
+        except (OSError, ValueError, sqlite3.Error, TypeError):
+            task_records = TaskRecords(store_errors=("training", "evaluation", "iterations"))
 
     with st.container(key="ts-home"):
         st.caption("业务模型后训练")
@@ -131,7 +139,7 @@ def render_workspace() -> None:
                 icon=":material/auto_stories:",
             )
         if not runtime.DISPLAY_ONLY and sessions and (resume := resume_task(sessions)) is not None:
-            state = task_state(resume)
+            state = task_state(resume, task_records, project_root=str(config.PROJECT_ROOT))
             st.caption(
                 f"上次处理：{state.label} · {resume.source.name} · {short_task_id(resume.session_id)}"
                 f"（{resume.goal}）"
@@ -201,7 +209,9 @@ def render_workspace() -> None:
                         else 1
                     )
                     for session in filtered[(number - 1) * 4 : number * 4]:
-                        state = task_state(session)
+                        state = task_state(
+                            session, task_records, project_root=str(config.PROJECT_ROOT)
+                        )
                         with st.container(border=True, key=f"ts-task-{session.session_id}"):
                             content, action = st.columns([5, 1.25], vertical_alignment="center")
                             with content:

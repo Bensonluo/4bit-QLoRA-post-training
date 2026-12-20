@@ -12,8 +12,8 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import src.workbench.business_evaluation as business_evaluation
 from src.workbench.business_evaluation import (
-    BusinessEvaluationService,
     EvaluationModel,
     EvaluationProtocol,
     _model_directory,
@@ -25,7 +25,7 @@ from src.workbench.evaluation_suites import EvalSuiteService, evaluation_cases
 from src.workbench.intake_models import IntakeSession
 from src.workbench.materialize import dataset_is_current
 from src.workbench.readonly import open_database, require_writable
-from src.workbench.sources import canonical, content_digest
+from src.workbench.sources import canonical, content_digest, is_missing
 
 _FROZEN = (
     "session_id",
@@ -55,9 +55,68 @@ def _outcome_payload(record: dict[str, Any]) -> dict[str, Any]:
     return {key: record.get(key) for key in ("status", "report_digest", "decisions", "result")}
 
 
+def independent_group_count(records: list[dict], group_columns) -> int | None:
+    """Count connected groups over scored cases; None when grouping is untrustworthy.
+
+    Reuses the materialization rule: shared business-group values or identical rendered
+    input connect cases transitively. Only counts are returned, never case content.
+    """
+    columns = sorted(group_columns or ())
+    if not records or not columns:
+        return None
+    parents = list(range(len(records)))
+
+    def find(index: int) -> int:
+        while parents[index] != index:
+            parents[index] = parents[parents[index]]
+            index = parents[index]
+        return index
+
+    seen: dict[tuple[str, str], int] = {}
+    for index, row in enumerate(records):
+        metadata = row.get("metadata")
+        group = metadata.get("group") if isinstance(metadata, dict) else None
+        input_text = row.get("input")
+        if not isinstance(group, dict) or not isinstance(input_text, str):
+            return None
+        keys: list[tuple[str, str]] = [("input", input_text)]
+        for column in columns:
+            if column not in group or is_missing(group[column]):
+                return None
+            keys.append((f"group:{column}", canonical(group[column])))
+        for key in keys:
+            if key in seen:
+                parents[find(index)] = find(seen[key])
+            else:
+                seen[key] = index
+    return len({find(index) for index in range(len(records))})
+
+
+def _report_group_count(rows: list[dict]) -> int | None:
+    """Derive groups for the frozen scored rows using their saved group metadata."""
+    sources = [row.get("source") for row in rows]
+    if not sources or not all(
+        isinstance(source, dict)
+        and isinstance(source.get("group"), dict)
+        and source["group"]
+        and isinstance(row.get("prompt"), str)
+        for source, row in zip(sources, rows)
+    ):
+        return None
+    column_sets = {tuple(sorted(source["group"])) for source in sources}
+    if len(column_sets) != 1:
+        return None
+    columns = next(iter(column_sets))
+    return independent_group_count(
+        [{"input": row["prompt"], "metadata": source} for source, row in zip(sources, rows)],
+        columns,
+    )
+
+
 def _criteria(value, protocol):
     fields = {"metric", "minimum_score", "minimum_cases", "business_standard"}
-    if not isinstance(value, dict) or set(value) != fields:
+    optional_fields = fields | {"minimum_groups"}
+    if not isinstance(value, dict) or set(value) not in (fields, optional_fields):
         raise ValueError("请明确填写业务标准、指标、最低分数及最少题数；不使用默认达标门槛。")
     if value["metric"] not in {"exact_match", "manual_acceptance_rate", "pass_rate"}:
         raise ValueError(
@@ -70,6 +129,10 @@ def _criteria(value, protocol):
         raise ValueError("最少题数必须是正整数。")
     if not isinstance(value["business_standard"], str) or not value["business_standard"].strip():
         raise ValueError("请写清本次业务验收标准。")
+    if "minimum_groups" in value:
+        groups = value["minimum_groups"]
+        if type(groups) is not int or groups < 1:
+            raise ValueError("最低独立分组数必须是正整数。")
     expected_metric = {"open_review": "manual_acceptance_rate", "custom_rules": "pass_rate"}.get(
         protocol.scorer, "exact_match"
     )
@@ -91,7 +154,7 @@ class AcceptanceService:
             self.root.mkdir(parents=True, exist_ok=True)
         self.database = self.root / "acceptances.sqlite"
         options = {"read_only": True} if read_only else {}
-        self.evaluations = BusinessEvaluationService(evaluation_root, **options)
+        self.evaluations = business_evaluation.BusinessEvaluationService(evaluation_root, **options)
         self.suites = EvalSuiteService(self.root / "suites", **options)
         if read_only:
             return
@@ -362,12 +425,11 @@ class AcceptanceService:
         criteria = _criteria(criteria, protocol)
         _, scoring_identity = confirmed_scoring_identity(protocol, session)
         recipe = session.analysis.recipe
+        default_protocol = business_evaluation.default_evaluation_protocol(session)
         if protocol.scorer == "classification_exact" and (
-            recipe.output_format != "text"
-            or len(recipe.targets) != 1
-            or recipe.targets[0].value_kind != "categorical"
+            default_protocol is None or default_protocol.scorer != "classification_exact"
         ):
-            raise ValueError("分类精确验收需要已确认的单类别答案。")
+            raise ValueError("精确匹配验收需要已确认的离散类别或短文本抽取答案。")
         if protocol.scorer == "json_fields_exact" and (
             recipe.output_format != "json"
             or not set(protocol.fields) <= {field.label for field in recipe.targets}
@@ -549,11 +611,34 @@ class AcceptanceService:
         if total < criteria["minimum_cases"] or not usable:
             decision, reason = "insufficient_evidence", "题目数量不足，或没有可完整核查的有效输出。"
         observed_decision = decision
+        minimum_groups = criteria.get("minimum_groups")
+        group_count = None
+        limitation = None
+        if minimum_groups is not None:
+            group_count = _report_group_count(rows)
+            if group_count is None:
+                decision, limitation = (
+                    "insufficient_evidence",
+                    "minimum_groups",
+                )
+                reason = (
+                    "无法确认独立业务分组（缺少可信的业务分组信息），不能确认达到最低独立分组数。"
+                )
+            elif group_count < minimum_groups:
+                decision, limitation = (
+                    "insufficient_evidence",
+                    "minimum_groups",
+                )
+                reason = (
+                    f"独立分组数不足：实际 {group_count} 组，少于运行前冻结的最低 {minimum_groups} 组；"
+                    "同一业务对象的多个正确题不能重复计为独立证据。"
+                )
         if record["training_provenance"]["status"] not in {"available", "base_model"}:
             decision, reason = (
                 "insufficient_evidence",
                 "未能核验适配器训练资料与本次固定留出题的隔离，数值结果不能作为独立业务验收通过。",
             )
+            limitation = None
         result = {
             "decision": decision,
             "observed_decision": observed_decision,
@@ -566,6 +651,11 @@ class AcceptanceService:
             "minimum_cases": criteria["minimum_cases"],
             "reason": reason,
         }
+        if minimum_groups is not None:
+            result["minimum_groups"] = minimum_groups
+            result["independent_groups"] = group_count
+        if limitation is not None:
+            result["limitation"] = limitation
         if criteria["metric"] == "pass_rate":
             result["business_score"] = (
                 sum(row["business_score"] for row in rows) / total if total else 0

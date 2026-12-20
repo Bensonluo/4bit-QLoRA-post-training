@@ -140,6 +140,9 @@ def render_local_merged(project_root: Path | None = None) -> int:
                 st.caption(_source_caption(source, root))
             else:
                 st.caption("没有来源记录（较早合并的目录不写来源）。")
+            from ui.components.delivery_handoff import render_merged_handoff
+
+            render_merged_handoff(option.path, project_root=root)
             _key = crc32(str(option.path).encode())
             left, right = st.columns([3, 2])
             with left:

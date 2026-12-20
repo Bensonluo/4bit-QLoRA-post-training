@@ -574,6 +574,11 @@ def main() -> int:
         type=Path,
         help="覆盖默认目录（hf: outputs/workbench/merged/RUN_ID；gguf: outputs/workbench/gguf/RUN_ID-精度）",
     )
+    train_export.add_argument(
+        "--trial-export",
+        action="store_true",
+        help="把本次导出明确标记为试用导出（尚未替换最终验收）",
+    )
     _train_cost_help = "查看这次训练的成本账（时长实测、功耗电价估计、可选 API 对比）"
     train_cost = sub.add_parser("train-cost", help=_train_cost_help, description=_train_cost_help)
     train_cost.add_argument("run_id")
@@ -634,6 +639,38 @@ def main() -> int:
     eval_compare.add_argument(
         "--keep-whitespace", action="store_true", help="精确评分保留首尾空白差异"
     )
+    artifact_recheck = sub.add_parser(
+        "artifact-recheck",
+        help="检查精确导出产物与本地运行器就绪，并在固定开发集上重跑同题开发核验",
+    )
+    artifact_recheck.add_argument("session_id")
+    artifact_recheck.add_argument("run_id")
+    artifact_recheck.add_argument("--revision", type=int, required=True)
+    artifact_recheck.add_argument("--artifact-dir", type=Path, required=True)
+    artifact_recheck.add_argument("--runtime", type=Path)
+    artifact_recheck.add_argument("--scoring-id", help="使用当前任务已确认的自定义业务评分")
+    artifact_recheck.add_argument("--max-new-tokens", type=int, default=256)
+    artifact_recheck.add_argument(
+        "--keep-whitespace", action="store_true", help="精确评分保留首尾空白差异"
+    )
+    artifact_recheck.add_argument(
+        "--readiness-only", action="store_true", help="只读检查就绪状态，不生成答案或写回执"
+    )
+    artifact_recheck.add_argument(
+        "--check-root", type=Path, help="核验回执目录（默认项目 outputs/workbench/handoff-checks）"
+    )
+    from src.workbench.iterations import ITERATION_DECISIONS
+
+    eval_decide = sub.add_parser("eval-decide", help="记录当前成功模型的独立开发决定")
+    eval_decide.add_argument("session_id")
+    eval_decide.add_argument("run_id")
+    eval_decide.add_argument("evaluation_id")
+    eval_decide.add_argument("--revision", type=int, required=True)
+    eval_decide.add_argument("--decision", choices=ITERATION_DECISIONS, required=True)
+    eval_decide.add_argument("--reason", required=True)
+    eval_decide.add_argument("--expected-decision-id", help="更新已有决定时提供最新决定 ID")
+    eval_decisions = sub.add_parser("eval-decisions", help="读取任务已保存的独立开发决定")
+    eval_decisions.add_argument("session_id")
     eval_show = sub.add_parser("eval-show", help="读取已保存的开发集对照报告")
     eval_show.add_argument("evaluation_id")
     eval_analyze = sub.add_parser(
@@ -816,8 +853,6 @@ def main() -> int:
                 action="store_true",
                 help="允许发送业务资料、已确认改进方向及父轮实际评测输出与坏例",
             )
-    from src.workbench.iterations import ITERATION_DECISIONS
-
     iteration_decide = sub.add_parser(
         "iteration-decide", help="记录采用、继续、停止或证据不足及理由"
     )
@@ -859,6 +894,12 @@ def main() -> int:
     )
     acceptance_prepare.add_argument(
         "--minimum-cases", type=int, required=True, help="用户确认的最低测试题数"
+    )
+    acceptance_prepare.add_argument(
+        "--minimum-groups",
+        type=int,
+        default=None,
+        help="可选：用户确认的最低独立业务分组数，必须为正整数",
     )
     acceptance_prepare.add_argument("--max-new-tokens", type=int, default=256)
     acceptance_prepare.add_argument("--keep-whitespace", action="store_true")
@@ -926,7 +967,10 @@ def main() -> int:
             for line in summarize_model_discovery(result):
                 print(line, file=sys.stderr)
             return 0
-        service = IntakeService(args.store)
+        artifact_read_only = args.command == "artifact-recheck" and args.readiness_only
+        service = IntakeService(
+            args.store, read_only=artifact_read_only or args.command == "eval-decisions"
+        )
         if args.command.startswith("scoring-"):
             from src.workbench.business_scoring import ScoringService
 
@@ -997,14 +1041,12 @@ def main() -> int:
                     ):
                         raise ValueError("请选择当前任务与数据版本对应的成功模型进行最终验收。")
                     recipe = session.analysis.recipe
-                    scorer = (
-                        "json_fields_exact"
-                        if recipe.output_format == "json"
-                        else "classification_exact"
-                        if len(recipe.targets) == 1
-                        and recipe.targets[0].value_kind == "categorical"
-                        else "open_review"
-                    )
+                    from src.workbench.business_evaluation import default_evaluation_protocol
+
+                    default_rule = default_evaluation_protocol(session)
+                    if default_rule is None:
+                        raise ValueError("请先确认任务的答案方案。")
+                    scorer = default_rule.scorer
                     custom_scoring = (
                         _scoring_reference(args.scoring_root, args.scoring_id, session.session_id)
                         if args.scoring_id
@@ -1055,6 +1097,11 @@ def main() -> int:
                             "minimum_score": args.minimum_score,
                             "minimum_cases": args.minimum_cases,
                             "business_standard": args.business_standard,
+                            **(
+                                {"minimum_groups": args.minimum_groups}
+                                if args.minimum_groups is not None
+                                else {}
+                            ),
                         },
                         task_spec=spec,
                     )
@@ -1537,6 +1584,114 @@ def main() -> int:
             for line in summarize_assessment(result):
                 print(line, file=sys.stderr)
             return 0
+        if args.command in {"eval-decide", "eval-decisions"}:
+            from src.workbench.iterations import IterationService
+            from src.workbench.report_summary import ITERATION_DECISION_NAMES
+
+            session = service.load(args.session_id)
+            decisions = IterationService(
+                args.iteration_root,
+                args.training_root,
+                args.evaluation_root,
+                read_only=args.command == "eval-decisions",
+            )
+            if args.command == "eval-decisions":
+                records, unreadable = decisions.list_development_decisions_tolerant(
+                    session.session_id
+                )
+                result = {"records": records, "unreadable": unreadable}
+            else:
+                if session.revision != args.revision:
+                    raise ValueError("任务已更新，请读取最新 revision 后重试。")
+                result = decisions.record_development_decision(
+                    session,
+                    args.run_id,
+                    args.evaluation_id,
+                    args.decision,
+                    args.reason,
+                    expected_id=args.expected_decision_id,
+                )
+                print(
+                    f"已记录开发决定：{ITERATION_DECISION_NAMES[result['decision']]}。",
+                    file=sys.stderr,
+                )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0
+        if args.command == "artifact-recheck":
+            from src.workbench.artifact_recheck import (
+                ArtifactRecheckService,
+                readiness_lines,
+                recheck_lines,
+            )
+            from src.workbench.business_evaluation import EvaluationProtocol
+            from src.workbench.training_runs import TrainingRunService
+
+            session = service.load(args.session_id)
+            if session.revision != args.revision:
+                raise ValueError("任务已更新，请读取最新 revision 后重试。")
+            training = TrainingRunService(
+                args.training_root, project_root=PROJECT_ROOT, read_only=args.readiness_only
+            )
+            run = training.get_status(args.run_id)
+            if (
+                run["status"] != "succeeded"
+                or run["session_id"] != session.session_id
+                or session.dataset is None
+                or run["dataset_version"] != session.dataset.version
+            ):
+                raise ValueError("仅可核验当前任务、当前数据版本对应的成功训练。")
+            recheck = ArtifactRecheckService(
+                PROJECT_ROOT,
+                intake_root=Path(args.store),
+                evaluation_root=args.evaluation_root,
+                check_root=args.check_root,
+                suites_root=args.suite_root,
+            )
+            if args.readiness_only:
+                readiness = recheck.readiness(
+                    run,
+                    artifact_dir=args.artifact_dir,
+                    runtime_path=args.runtime,
+                    session=session,
+                )
+                print(json.dumps(readiness, ensure_ascii=False, indent=2))
+                for line in readiness_lines(readiness):
+                    print(line, file=sys.stderr)
+                return 0 if readiness["ready"] else 2
+            recipe = session.analysis.recipe
+            from src.workbench.business_evaluation import default_evaluation_protocol
+
+            default_rule = default_evaluation_protocol(session)
+            if default_rule is None:
+                raise ValueError("请先确认任务的答案方案。")
+            scorer = default_rule.scorer
+            custom_scoring = (
+                _scoring_reference(args.scoring_root, args.scoring_id, session.session_id)
+                if args.scoring_id
+                else None
+            )
+            if custom_scoring:
+                scorer = "custom_rules"
+            with redirect_stdout(sys.stderr):
+                result = recheck.recheck(
+                    run,
+                    artifact_dir=args.artifact_dir,
+                    runtime_path=args.runtime,
+                    protocol=EvaluationProtocol(
+                        scorer=scorer,
+                        **({"custom_scoring": custom_scoring} if custom_scoring else {}),
+                        fields=tuple(target.label for target in recipe.targets)
+                        if scorer == "json_fields_exact"
+                        else (),
+                        max_new_tokens=args.max_new_tokens,
+                        strip_whitespace=not args.keep_whitespace,
+                    ),
+                    session=session,
+                )
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            for line in recheck_lines(result):
+                print(line, file=sys.stderr)
+            return 0 if result["status"] == "completed" else 2
         if args.command in {"eval-compare", "eval-show"}:
             from src.workbench.business_evaluation import (
                 BusinessEvaluationService,
@@ -1563,13 +1718,12 @@ def main() -> int:
                 ):
                     raise ValueError("仅可比较当前任务、当前数据版本对应的成功训练。")
                 recipe = session.analysis.recipe
-                scorer = (
-                    "json_fields_exact"
-                    if recipe.output_format == "json"
-                    else "classification_exact"
-                    if len(recipe.targets) == 1 and recipe.targets[0].value_kind == "categorical"
-                    else "open_review"
-                )
+                from src.workbench.business_evaluation import default_evaluation_protocol
+
+                default_rule = default_evaluation_protocol(session)
+                if default_rule is None:
+                    raise ValueError("请先确认任务的答案方案。")
+                scorer = default_rule.scorer
                 iteration = None
                 if args.iteration_id:
                     from src.workbench.iterations import IterationService
@@ -1605,8 +1759,11 @@ def main() -> int:
                     if not getattr(session.dataset, "evaluation_suite", None):
                         raise ValueError("跨轮次比较需先将本轮数据绑定固定题集。")
                     parent_run = training.get_status(args.parent_run_id)
-                    if parent_run["status"] != "succeeded" or parent_run["run_id"] == run["run_id"]:
-                        raise ValueError("请选择另一轮已经成功完成的训练作为父轮。")
+                    from src.workbench.training_runs import verify_comparison_parent
+
+                    verify_comparison_parent(
+                        session, run, parent_run, training_root=args.training_root
+                    )
                     models.append(
                         EvaluationModel(
                             "父轮模型",
@@ -1822,6 +1979,7 @@ def main() -> int:
                     export_format=args.format,
                     llama_cpp_dir=args.llama_cpp_dir,
                     quantization=args.quantization,
+                    trial_export=args.trial_export,
                 )
                 # Model mergers/converters may print progress; stdout remains one JSON record.
                 with redirect_stdout(sys.stderr):

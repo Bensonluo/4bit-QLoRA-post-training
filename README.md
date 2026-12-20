@@ -140,8 +140,12 @@ tasks with their next action and recorded evidence; start a new task there or
 open **目标与数据** directly. Configure the analysis Agent, describe the business
 goal, and upload sample data. Review the Agent's questions and actual transformed
 examples, then provide full data and confirm the training partitions. The same
-page supports local model training, baseline/adapter comparison, and
-evidence-based next-step advice. See [Agent setup and workflow](docs/agent-setup.md).
+page supports local model training, baseline/adapter comparison, correction
+review and evidence-based next-step advice. Returning later, reopen **任务总览** to
+continue the same task or review a new correction batch on **目标与数据**; use
+**模型试用** to try an exported model, and read the delivery handoff to keep the
+development decision, independent acceptance and exported-artifact check
+separate. See [Agent setup and workflow](docs/agent-setup.md).
 
 **First time / no API key?** Expand 「第一次使用？用内置演示任务开始」 on the
 new-task screen — one click creates a fictional after-sales-ticket task whose
@@ -360,7 +364,7 @@ Ten pages cover the workflow from a business goal through trying the result. The
 |------|-------------------|
 | 🗂️ **任务总览 (Task overview)** | Landing page — your tasks with their next action and recorded evidence; open a task to continue where it stopped |
 | 🎯 **目标与数据 (Goal & Data)** | Start here — the agent-assisted workflow above: describe the goal, upload samples, review the Agent's diagnosis and real transformation previews, confirm full data and partitions, launch training, compare baseline vs fine-tuned, read bad-case evidence, drive the next round and final acceptance; every step also available via `scripts/data_intake.py` |
-| 🧪 **训练实验室 (Training Lab)** | Pick preset (⚡ Quick / 🔥 Standard / 🚀 Full) → configure hyperparams → launch → watch live loss curves; dataset pre-filled automatically when sent from Data Wizard; submit-time **dataset preflight** blocks nonexistent paths / wrong formats (with a fix suggestion) before a single GPU-minute is wasted; a 🔍 **preview station** inspects any local dataset on demand (format + record count + first 3 samples) — no submit needed; finished runs show a 🧭 **next-steps panel** with a **one-click merge** button (adapter → standalone model in `outputs/merged/`, idempotent — already-merged runs show a ✅ and link straight to Chat) plus evaluate/register commands instead of a dead-end ✅ |
+| 🧪 **训练实验室 (Training Lab)** | Pick preset (⚡ Quick / 🔥 Standard / 🚀 Full) → configure hyperparams → launch → watch live loss curves; dataset pre-filled automatically when sent from Data Wizard; submit-time **dataset preflight** blocks nonexistent paths / wrong formats (with a fix suggestion) before a single GPU-minute is wasted; a 🔍 **preview station** inspects any local dataset on demand (format + record count + first 3 samples) — no submit needed; finished runs show a 🧭 **next-steps panel** with a **one-click merge** button (adapter → standalone model in `outputs/merged/`, idempotent — already-merged runs show a ✅ and link straight to 模型试用) plus evaluate/register commands instead of a dead-end ✅ |
 | 📈 **实验记录 (Experiments)** | Browse all MLflow runs, filter by status/model, compare params, view metric diffs |
 | 🎯 **评测证据 (Evaluation)** | Domain-specific charts: accuracy by difficulty, entity type breakdown, calibration curves |
 | ⚖️ **模型对照 (Model Comparison)** | Side-by-side metric deltas, auto-generated executive summary, cost estimation |
@@ -588,7 +592,7 @@ python scripts/launch_dashboard.py
 # 打开 http://localhost:8501
 ```
 
-打开页面后先到「任务总览」(任务、下一步动作和已有证据都在这里),点「目标与数据」新建或继续任务:第一次使用可展开「第一次使用？用内置演示任务开始」一键创建虚构售后工单任务,全程不需要任何 API 密钥就能走到训练前检查。要继续走到微调训练,先准备一个本地基础模型(0.6B 磁盘占用最小):
+打开页面后先到「任务总览」(任务、下一步动作和已有证据都在这里),点「目标与数据」新建或继续任务:第一次使用可展开「第一次使用？用内置演示任务开始」一键创建虚构售后工单任务,全程不需要任何 API 密钥就能走到训练前检查。之后再次打开先从「任务总览」回到原任务,或在「目标与数据」审阅新一批纠正并生成下一版数据;要继续走到微调训练,先准备一个本地基础模型(0.6B 磁盘占用最小):
 
 ```bash
 hf download Qwen/Qwen3-0.6B --local-dir models/Qwen3-0.6B

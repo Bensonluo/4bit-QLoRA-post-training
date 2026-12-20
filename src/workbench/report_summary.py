@@ -25,12 +25,28 @@ def _pick_counterpart(
     return None
 
 
+def _comparison_eligibility(report: Any) -> Any:
+    """Assess full reports; lightweight summary fixtures remain upstream units."""
+    if not all(
+        hasattr(report, name)
+        for name in ("dataset", "protocol", "comparison_key", "status", "evaluation_id")
+    ):
+        return None
+    from src.workbench.comparison_evidence import ComparisonEligibility, assess_report_models
+
+    try:
+        return assess_report_models(report)
+    except Exception:
+        return ComparisonEligibility(False, ("评测报告无法核验",))
+
+
 def summarize_comparison(report: Any) -> list[str]:
     """Turn a comparison report into a few honest sentences for a non-expert."""
     # 回声分流引导与页面警告同源（echo_triage_lines 单一来源）
     models = report.models
     if not models:
         return ["该报告没有模型结果。"]
+    eligibility = _comparison_eligibility(report)
     # 逐题查看出口(R98 点名→R101 帧尾单命令):评分理由与完整输出只在已存盘报告的
     # rows 里,各语境只报事实与要判断什么,命令在结语行前单处发射、整帧至多一条;
     # 缺键的极简夹具回退大写占位符,不假装知道 ID。
@@ -38,7 +54,10 @@ def summarize_comparison(report: Any) -> list[str]:
     inspect_targets: list[str] = []  # 帧尾单命令的查看目标,保序去重拼接
     lines: list[str] = []
     total = models[0]["metrics"].get("total") or 0
-    lines.append(f"这次对照在固定开发集的 {total} 道题上进行,所有模型用同样的题目和评分规则。")
+    if eligibility is None or eligibility.allowed:
+        lines.append(f"这次对照在固定开发集的 {total} 道题上进行,所有模型用同样的题目和评分规则。")
+    else:
+        lines.append(f"这份报告记录了 {total} 道题，比较资格仍待核验。")
 
     from src.workbench.evaluation_diagnostics import (
         count_instruction_echo,
@@ -67,7 +86,11 @@ def summarize_comparison(report: Any) -> list[str]:
         truncated = sum(row.get("status") == "truncated" for row in rows)
         failed = sum(row.get("status") == "failed" for row in rows)
         echo = count_instruction_echo(rows)
-        stats[model["label"]] = {"correct": correct, "score": score_value or 0.0}
+        stats[model["label"]] = {
+            "correct": correct,
+            "score": score_value or 0.0,
+            "model": model,
+        }
         for position, row in enumerate(rows):
             if row.get("status") == "truncated":
                 truncated_questions.add(position)
@@ -248,7 +271,20 @@ def summarize_comparison(report: Any) -> list[str]:
             f"答对最多的是{best_label}({best_correct}/{total});请结合逐题输出判断答错的部分是否可接受。"
         )
         inspect_targets.append("完整输出")
-    if strict and best_score > 0 and base_stats and tuned_stats:
+    if eligibility is not None and not eligibility.allowed:
+        lines.append(
+            "不能给出受控的改进结论（缺失事实）："
+            + "；".join(eligibility.missing)
+            + "。以上只用于浏览，不当作模型改善。"
+        )
+        inspect_targets.append("完整输出")
+    if (
+        strict
+        and best_score > 0
+        and base_stats
+        and tuned_stats
+        and (eligibility is None or eligibility.allowed)
+    ):
         diff = tuned_stats["score"] - base_stats["score"]
         if diff >= 0.2:
             lines.append(
@@ -263,6 +299,18 @@ def summarize_comparison(report: Any) -> list[str]:
                 "先逐题核对输出,再决定是加数据还是改任务定义。"
             )
             inspect_targets.append("完整输出")
+        if eligibility is not None and eligibility.allowed:
+            from src.workbench.comparison_evidence import (
+                align_outcomes,
+                outcome_summary_lines,
+            )
+
+            base_model, tuned_model = base_stats.get("model"), tuned_stats.get("model")
+            if base_model is not None and tuned_model is not None:
+                try:
+                    lines.extend(outcome_summary_lines(align_outcomes(base_model, tuned_model)))
+                except ValueError as exc:
+                    lines.append(f"不能逐题对照：{exc}")
     if (strict or custom) and 0 < total < 20:
         lines.append(f"注意:开发集只有 {total} 道题,任何百分比都受单题影响很大,只当方向参考。")
     if inspect_targets and (strict or custom):
@@ -627,11 +675,14 @@ def summarize_acceptance(record: dict) -> list[str]:
     metric = criteria.get("metric")
     minimum_score = criteria.get("minimum_score")
     minimum_cases = criteria.get("minimum_cases")
+    minimum_groups = criteria.get("minimum_groups")
 
     head = f"这次最终验收针对模型「{model.get('label', '未命名')}」"
     if minimum_score is not None and minimum_cases is not None:
         metric_name = _ACCEPTANCE_METRIC_NAMES.get(metric, metric or "评分")
         head += f"，运行前冻结的标准是：{metric_name}至少 {minimum_score:.0%}，且至少 {minimum_cases} 道独立测试题"
+        if minimum_groups is not None:
+            head += f"，并且至少 {minimum_groups} 个独立业务分组"
     lines = [head + "。"]
     # 门槛分辨率算术与页面冻结表单同源（acceptance_gate_lines 单一来源）。
     suite = record.get("evaluation_suite")
@@ -678,12 +729,28 @@ def summarize_acceptance(record: dict) -> list[str]:
         usable = result.get("usable_cases")
         if usable is not None and total and usable < total:
             lines.append(f"其中可完整核查的有效输出只有 {usable}/{total} 题。")
+        if minimum_groups is not None:
+            groups = result.get("independent_groups")
+            if groups is None:
+                lines.append(
+                    f"独立分组数未知；冻结要求至少 {minimum_groups} 个独立业务分组，"
+                    "缺少可信业务分组信息时不能确认达标。"
+                )
+            else:
+                lines.append(
+                    f"独立分组 {groups} 个（冻结要求至少 {minimum_groups} 个）；"
+                    "同一业务对象的多个正确题只计为一组独立证据。"
+                )
         observed = result.get("observed_decision")
         if decision == "insufficient_evidence" and observed in {"passed", "failed"}:
             wording = "达到标准" if observed == "passed" else "未达到标准"
+            detail = (
+                "独立分组数不足或无法确认"
+                if result.get("limitation") == "minimum_groups"
+                else "训练资料与留出题的隔离未能核验"
+            )
             lines.append(
-                f"单看通过率本会判为「{wording}」；但训练资料与留出题的隔离未能核验，"
-                "数值不能作为独立业务验收的结论。"
+                f"单看通过率本会判为「{wording}」；但{detail}，数值不能作为独立业务验收的结论。"
             )
         reason = result.get("reason")
         if decision == "insufficient_evidence" and reason:
@@ -1339,6 +1406,8 @@ def export_cli_command(record: dict) -> str:
             command.extend(["--llama-cpp-dir", str(record["llama_cpp_dir"])])
     if record.get("output_dir"):
         command.extend(["--output-dir", str(record["output_dir"])])
+    if record.get("trial_export"):
+        command.append("--trial-export")
     return shlex.join(command)
 
 
@@ -1398,7 +1467,7 @@ def summarize_export(record: dict) -> list[str]:
         )
         return lines
     if state == "exported":
-        return [
+        lines = [
             f"合并导出完成：这次训练的适配器已并入基础模型，输出目录 {record.get('output_dir') or '?'}。",
             "这个目录包含 Hugging Face 格式的完整模型与分词器；"
             "目录里的 export_evidence.json 记录了它来自哪次训练与哪个数据版本。",
@@ -1406,11 +1475,17 @@ def summarize_export(record: dict) -> list[str]:
             "LM Studio 的 llama.cpp 路径需先转换为 GGUF。本次导出没有执行这些加载验证或转换。",
             boundary,
         ]
+        if record.get("trial_export"):
+            lines.insert(1, "这是明确标记的试用导出：只用于取得反馈，不替代最终验收结论。")
+        return lines
     if state == "already_exported":
-        return [
+        lines = [
             f"这次训练此前已合并导出到 {record.get('output_dir') or '?'}；目录已完整，重复导出不会改变模型内容。",
-            boundary,
         ]
+        if record.get("trial_export"):
+            lines.append("该导出标记为试用导出，不替代最终验收结论。")
+        lines.append(boundary)
+        return lines
     if state == "verification_required":
         return [
             f"目录 {record.get('output_dir') or '?'} 有本次训练的导出证据，模型内容待完整性核验。",

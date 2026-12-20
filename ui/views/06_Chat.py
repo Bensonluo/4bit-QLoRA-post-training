@@ -34,6 +34,7 @@ from src.inference.discovery import (
     unique_labels,
 )
 from src.inference.prompt_suggestions import Suggestion
+from ui.components.correction_proposals import render_task_correction_section
 from ui.components.shell import display_navigation
 from ui.config import PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button, action_chat_input
@@ -97,17 +98,26 @@ def _cached_load(base: str, adapter: str | None) -> tuple[Any, Any]:
 _LIST_LIMIT = 100
 
 options = discover_chat_models(PROJECT_ROOT, limit=_LIST_LIMIT)
-labels = unique_labels(options) + [CUSTOM]  # 同名产物带目录名,每条都能选中间(R269)
-
-# 训练页「下一步」按钮带来的路径:按路径预选;对不上(产物已删/不在清单里)静默回落默认
 _request = st.session_state.pop("chat_request", None)
+_task_base = st.session_state.pop("chat_task_base", None)
+# A task handoff must retain the selected adapter even outside the discovery limit.
+if _request and _task_base:
+    st.session_state["chat_task_model"] = ChatModelOption(
+        kind="adapter", path=Path(_request), base_model=_task_base
+    )
+_task_model = st.session_state.get("chat_task_model")
+if _task_model and not any(o.path == _task_model.path for o in options):
+    options.append(_task_model)
+labels = unique_labels(options) + [CUSTOM]  # 同名产物带目录名,每条都能选中间(R269)
 _wanted = next((i for i, o in enumerate(options) if _request and str(o.path) == _request), None)
+if _wanted is not None:
+    st.session_state["chat_model_selection"] = labels[_wanted]
 
 with st.sidebar:
     choice = st.selectbox(
         "模型",
         labels,
-        index=_wanted if _wanted is not None else (0 if options else len(labels) - 1),
+        key="chat_model_selection",
         help=(
             "列表来自本机 outputs/ 扫描：🔧 = LoRA adapter（自动读底座名），"
             "📦 = 已合并模型。展开后可以直接打字搜索。"
@@ -516,6 +526,7 @@ if _wrong_notes:
         st.caption(
             "在对话里点了「答错了？记下这条」的回复都在这里。下载后交给了解业务的人填上"
             "「正确答案」；也可以直接在下面每条旁边填上正确答案，点「补进训练集」。记下的题会存到 `outputs/trials/noted-wrong.json`，下次打开还在。"
+            "注意：这里补进的是旧的独立补充数据，未验证任务归属，只能用于另起一次独立新训练。"
         )
         for _i, _note in enumerate(_wrong_notes, start=1):
             if st.session_state.pop(f"chat_note_done_{_i}", False):
@@ -870,8 +881,8 @@ if _corr_rows:
     _CORR_SHOWN = 20
     with st.expander(f"📚 已补的训练数据（{len(_corr_rows)} 行）"):
         st.caption(
-            f"在试用里改对后补进来的题都存在 `{_corr_path}`。到「训练」页把它选作数据集，"
-            "就能拿它们训练出一个新模型（从底座重新开始，不是在当前这个模型上接着练）。"
+            f"在试用里改对后补进来的题都存在 `{_corr_path}`。这些是旧的独立补充数据，"
+            "未验证任务归属，只能另起一次独立新训练（从底座重新开始，不是在当前这个模型上接着练）。"
             + (f" 只列出前 {_CORR_SHOWN} 行。" if len(_corr_rows) > _CORR_SHOWN else "")
         )
         _corr_shown = _corr_rows[:_CORR_SHOWN]
@@ -970,6 +981,20 @@ if _corr_rows:
                         else:
                             st.toast("已改好这一行")
                             st.rerun()
+
+render_task_correction_section(
+    project_root=PROJECT_ROOT,
+    loaded_adapter=loaded_adapter,
+    loaded_base=loaded_base,
+    model_output=next(
+        (
+            message["content"]
+            for message in reversed(st.session_state["chat_messages"])
+            if message.get("role") == "assistant"
+        ),
+        "",
+    ),
+)
 
 if not st.session_state["chat_messages"]:
     # 起步问题(R204):这个模型训练时见过的输入,点一条直接发送。

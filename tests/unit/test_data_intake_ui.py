@@ -596,6 +596,7 @@ def test_dataset_artifacts_small_test_set_caution(data_page, payload, expect_cau
     button(page, "生成数据集版本").click().run()
     assert not page.exception
     counts = service.load(session.session_id).dataset.statistics["row_counts"]
+    assert "下载独立测试集" not in [item.proto.label for item in page.get("download_button")]
     if expect_caution:
         assert counts["test"] < 30
         assert any(f"独立测试集共 {counts['test']} 条" in m.value for m in page.markdown), [

@@ -318,7 +318,12 @@ def test_successful_training_compares_complete_outputs_and_marks_open_tasks(
         import src.workbench.training_runs as training_module
         from src.workbench.evaluation_suites import EvalSuiteService
 
+        parent_snapshot = session
         suite = EvalSuiteService(service.root / "suites").freeze(session)
+        parent_id = "wb-" + "a" * 32
+        parent_dir = service.root.parent / "training" / parent_id
+        parent_dir.mkdir(parents=True, exist_ok=True)
+        (parent_dir / "session.json").write_text(parent_snapshot.model_dump_json())
         session = service.materialize_dataset(
             session.session_id, session.revision, evaluation_suite=suite
         )
@@ -327,7 +332,7 @@ def test_successful_training_compares_complete_outputs_and_marks_open_tasks(
             "iteration_id": "it-" + "b" * 32,
             "status": "running",
             "session_id": session.session_id,
-            "parent_run_id": "parent-run",
+            "parent_run_id": parent_id,
             "new_run_id": "fixture-run",
             "evaluation_suite": suite,
             "hypothesis": "历史错误可能来自监督覆盖不足",
@@ -354,9 +359,11 @@ def test_successful_training_compares_complete_outputs_and_marks_open_tasks(
         original_status = training_module.TrainingRunService.get_status
 
         def get_status(self, run_id):
-            if run_id == "parent-run":
+            if run_id == parent_id:
                 return {
                     "run_id": run_id,
+                    "session_id": session.session_id,
+                    "dataset_version": parent_snapshot.dataset.version,
                     "status": "succeeded",
                     "model_path": "/tmp/parent-base",
                     "output_dir": "/tmp/parent-adapter",
@@ -465,6 +472,12 @@ def test_successful_training_compares_complete_outputs_and_marks_open_tasks(
             return result
 
     monkeypatch.setattr(evaluation, "BusinessEvaluationService", EvaluationFixture)
+    # This UI-dispatch fixture replaces the model runtime and report store.
+    # Real model/dataset ownership contracts are tested in test_task_evidence.
+    monkeypatch.setattr(
+        "src.workbench.task_evidence.report_owned_by_task",
+        lambda report, current, runs: current.session_id == session.session_id,
+    )
     page.run()
     page.selectbox(key="intake_select").select(session.session_id).run()
     assert calls == []

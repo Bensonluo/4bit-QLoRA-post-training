@@ -25,6 +25,8 @@ _UNCONFIRMED = (
     "请先确认预测时刻，以及那一刻已经存在的输入字段；"
     "只有确认过的字段才能作为模型输入。产品不推断字段在业务上的可得时间。"
 )
+# Public name for callers that distinguish "not confirmed yet" from a confirmation gone stale.
+UNCONFIRMED_INPUT_MESSAGE = _UNCONFIRMED
 
 
 def default_project_root() -> Path:

@@ -11,8 +11,9 @@ import sys
 import pytest
 
 from scripts import data_intake
-from src.workbench.business_evaluation import EvaluationReport
+from src.workbench.business_evaluation import EvaluationReport, comparison_key, evaluation_metrics
 from src.workbench.intake_service import IntakeService
+from src.workbench.sources import content_digest
 from tests.unit.test_full_data import FULL, approved
 
 
@@ -22,6 +23,37 @@ def _model_result(label, total, accuracy):
         {"status": "correct", "output": "补发", "prompt": "题目:客户首次描述"} for _ in range(total)
     ]
     return {"label": label, "metrics": {"total": total, "exact_match": accuracy}, "rows": rows}
+
+
+def _eligible_model_result(label, total, accuracy, protocol):
+    """一份可核验的模型对照结果:逐题身份/提示/答案齐全,无截断或失败。"""
+    correct_count = round(total * accuracy)
+    rows = []
+    for index in range(total):
+        correct = index < correct_count
+        rows.append(
+            {
+                "index": index,
+                "source": {"source_row_id": f"row-{index:03d}", "source_digest": "digest"},
+                "prompt": f"题目:客户首次描述 {index}",
+                "expected": "补发",
+                "output": "补发" if correct else "不补发",
+                "status": "scored",
+                "correct": correct,
+                "field_scores": {},
+                "truncated": False,
+                "generated_tokens": 4,
+                "error": "",
+            }
+        )
+    return {
+        "label": label,
+        "requested_model": {"base_model": "base", "adapter_path": None},
+        "identity": {"base": {"content_digest": "base"}, "adapter": None},
+        "rows": rows,
+        "errors": [],
+        "metrics": evaluation_metrics(rows, protocol, total),
+    }
 
 
 @pytest.fixture()
@@ -42,14 +74,37 @@ def eval_compare_cli(tmp_path, monkeypatch):
         "model_path": "/tmp/base",
         "output_dir": "/tmp/adapter",
     }
+    total = 10
+    protocol = {
+        "scorer": "classification_exact",
+        "fields": [],
+        "max_new_tokens": 256,
+        "strip_whitespace": True,
+        "generation": "greedy_v1",
+        "prompt_renderer": "render_alpaca_prompt_without_answer",
+        "prompt_digest": content_digest([f"题目:客户首次描述 {index}" for index in range(total)]),
+        "answers_digest": content_digest(["补发"] * total),
+    }
+    dataset = {
+        "name": "sample",
+        "version": session.dataset.version,
+        "source_digest": "source-digest",
+        "recipe_digest": "recipe-digest",
+        "split": "validation",
+        "purpose": "development_only",
+        "row_count": total,
+    }
     report = EvaluationReport(
         "b" * 32,
         "now",
-        {"version": session.dataset.version},
-        {"max_new_tokens": 256, "strip_whitespace": True},
-        "key",
+        dataset,
+        protocol,
+        comparison_key(dataset, protocol),
         status="completed",
-        models=[_model_result("基座", 10, 0.3), _model_result("本轮微调", 10, 0.8)],
+        models=[
+            _eligible_model_result("基座", total, 0.3, protocol),
+            _eligible_model_result("本轮微调", total, 0.8, protocol),
+        ],
     )
 
     class Training:
@@ -588,6 +643,7 @@ def test_gguf_cli_forwards_choices_and_prints_handoff(tmp_path, monkeypatch, cap
                 "export_format": "gguf",
                 "llama_cpp_dir": tmp_path / "my llama.cpp",
                 "quantization": "q5_k_m",
+                "trial_export": False,
             },
         )
     ]

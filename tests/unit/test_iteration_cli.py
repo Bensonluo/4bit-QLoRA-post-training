@@ -22,12 +22,16 @@ def iteration_cli(tmp_path, monkeypatch):
     session = _full(service)
     session = service.materialize_dataset(session.session_id, session.revision)
     suite = EvalSuiteService(tmp_path / "suites").freeze(session)
+    parent_id = "wb-" + "1" * 32
+    parent_directory = tmp_path / "training" / parent_id
+    parent_directory.mkdir(parents=True)
+    (parent_directory / "session.json").write_text(session.model_dump_json())
     record = {
         "iteration_id": "it-" + "a" * 32,
         "session_id": session.session_id,
         "status": "confirmed",
         "evaluation_suite": suite,
-        "parent_run_id": "parent",
+        "parent_run_id": parent_id,
         "new_run_id": "new",
     }
     calls = []
@@ -73,13 +77,16 @@ def iteration_cli(tmp_path, monkeypatch):
 
         def get_status(self, identity):
             current = service.load(session.session_id)
+            label = "parent" if identity == parent_id else identity
             return {
                 "run_id": identity,
                 "session_id": session.session_id,
                 "status": "succeeded",
-                "dataset_version": current.dataset.version,
-                "model_path": f"/tmp/{identity}-base",
-                "output_dir": f"/tmp/{identity}-adapter",
+                "dataset_version": session.dataset.version
+                if identity == parent_id
+                else current.dataset.version,
+                "model_path": f"/tmp/{label}-base",
+                "output_dir": f"/tmp/{label}-adapter",
             }
 
     class Evaluation:
@@ -106,6 +113,8 @@ def iteration_cli(tmp_path, monkeypatch):
                 str(service.root),
                 "--iteration-root",
                 str(tmp_path / "iterations"),
+                "--training-root",
+                str(tmp_path / "training"),
                 *map(str, args),
             ],
         )
@@ -123,7 +132,7 @@ def test_proposal_and_confirmed_execution_dispatch_explicit_scope(iteration_cli,
             "--revision",
             session.revision,
             "--parent-run-id",
-            "parent",
+            record["parent_run_id"],
             "--evaluation-id",
             "b" * 32,
             "--hypothesis",

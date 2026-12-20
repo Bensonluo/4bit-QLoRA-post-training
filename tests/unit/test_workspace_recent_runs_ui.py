@@ -110,6 +110,40 @@ def test_workspace_keeps_its_eight_character_floor_after_sharing_the_helper():
     ] == ("12345678aa00")
 
 
+def test_workspace_reads_task_records_once_and_renders_derived_next_action(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    from src.workbench.intake_service import IntakeService
+    from src.workbench.task_next_action import TaskRecords
+    from tests.unit.test_data_materialize import _full
+    from ui import config, queries, runtime
+    from ui.components import workspace
+
+    service = IntakeService(tmp_path / "outputs/workbench/intake")
+    session = _full(service)
+    session = service.materialize_dataset(session.session_id, session.revision)
+    session = session.model_copy(update={"training_preflight": {"status": "passed"}})
+    sessions = [session]
+    calls = []
+
+    def fake_load_task_records(root, *, sessions, read_only):
+        calls.append((str(root), len(sessions), read_only))
+        return TaskRecords(store_errors=("training",))
+
+    monkeypatch.setattr(config, "PROJECT_ROOT", tmp_path)
+    monkeypatch.setattr(runtime, "DISPLAY_ONLY", True)
+    monkeypatch.setattr(queries, "fetch_runs", lambda *_: pd.DataFrame())
+    monkeypatch.setattr(workspace, "load_tasks", lambda: (sessions, 0))
+    monkeypatch.setattr(workspace, "load_task_records", fake_load_task_records)
+    page = AppTest.from_file(str(ROOT / "ui/app.py"), default_timeout=30).run()
+    assert not page.exception
+    assert calls == [(str(tmp_path), 1, True)]
+    rendered = " ".join(
+        str(getattr(getattr(item, "proto", None), "body", "")) for item in page.main
+    )
+    assert "核对变化并处理当前分支" in rendered
+
+
 def test_home_calls_a_run_without_an_end_unfinished_not_running(monkeypatch):
     """R283 只改了实验页，首页的最近记录仍把 RUNNING 写成「运行中」。未结束的记录只要排进
     最近 3 条就会显示错。两页共用同一套叫法（R296）。"""

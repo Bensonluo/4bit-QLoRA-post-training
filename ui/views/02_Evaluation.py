@@ -10,7 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 import streamlit as st
 
-from ui.components.archive_navigation import archive_link, render_archive_source
+from ui.components.archive_navigation import (
+    TASK_SOURCE,
+    EvidenceSource,
+    archive_link,
+    render_archive_source,
+)
 from ui.components.domain_adapters import (
     UnreadableEvalData,
     get_adapter,
@@ -20,7 +25,12 @@ from ui.components.domain_adapters import (
 )
 from ui.components.format import fmt_pct
 from ui.components.shell import display_navigation
-from ui.config import DOMAINS_DIR, MLFLOW_TRACKING_URI
+from ui.components.task_evidence import (
+    apply_task_handoff_source,
+    has_task_handoff,
+    render_task_evidence,
+)
+from ui.config import DOMAINS_DIR, MLFLOW_TRACKING_URI, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button
 
 logger = logging.getLogger("qlora")
@@ -29,7 +39,33 @@ st.set_page_config(page_title="评测证据", page_icon="🎯", layout="wide")
 st.title("🎯 评测证据")
 st.caption("查看评测指标、分组差异与错误样本；业务验收在对应任务中完成。")
 
-if render_archive_source(key="evaluation-history", local_label="本地领域评测"):
+apply_task_handoff_source(
+    key="evaluation-history",
+    query_params=st.query_params,
+    session_state=st.session_state,
+    task_label=TASK_SOURCE,
+)
+_source_choice = render_archive_source(
+    key="evaluation-history",
+    local_label="本地领域评测",
+    task_label=TASK_SOURCE,
+    default_task=has_task_handoff(st.query_params, st.session_state),
+)
+_source = (
+    _source_choice.name
+    if isinstance(_source_choice, EvidenceSource)
+    else ("public" if _source_choice else "local")
+)
+if _source == "public":
+    st.stop()
+if _source == "task":
+    render_task_evidence(
+        "evaluation",
+        key="task-evaluation",
+        project_root=PROJECT_ROOT,
+        query_params=st.query_params,
+        session_state=st.session_state,
+    )
     st.stop()
 
 # ── Domain Selector ─────────────────────────────────────────────

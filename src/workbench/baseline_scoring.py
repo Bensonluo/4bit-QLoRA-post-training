@@ -27,6 +27,7 @@ from src.workbench.sources import canonical, content_digest
 
 KIND = "incumbent_baseline"
 METHOD_LABEL = "process_comparison"
+PROCESS_LABEL = "现有流程（外部作答）"
 EVIDENCE_KIND = "external_process"
 SCORE_FORMAT_VERSION = 1
 JUDGED = ("correct", "incorrect")
@@ -371,7 +372,7 @@ def score_lines(score: dict[str, Any]) -> list[str]:
     )
     if summary["exact_match"] is None:
         lines.append("开放任务不自动判对错，没有准确率；请逐条人工核对。")
-    lines.append("这是现有流程（外部作答）的开发对照结果：不作为模型来源、训练记录或最终验收依据。")
+    lines.append(f"这是{PROCESS_LABEL}的开发对照结果：不作为模型来源、训练记录或最终验收依据。")
     return lines
 
 

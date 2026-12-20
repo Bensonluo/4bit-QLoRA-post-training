@@ -314,17 +314,22 @@ class PretrainingDecisionService:
                 self.on_saved(session.session_id)
         return self._with_state(record, session)
 
-    def _records(self) -> list[dict[str, Any]]:
-        """Stored entries, newest first; an unreadable or edited one is skipped."""
+    def records_tolerant(self) -> tuple[list[dict[str, Any]], int]:
+        """Stored entries newest first, plus how many files were unreadable or edited."""
         found: list[dict[str, Any]] = []
+        unreadable = 0
         for path in sorted(self.root.glob("*.json"), key=lambda item: item.stem, reverse=True):
             if not _FILE_PATTERN.match(path.stem):
                 continue
             try:
                 found.append(self._read_record(path))
             except (ValueError, OSError):
-                continue
-        return found
+                unreadable += 1
+        return found, unreadable
+
+    def _records(self) -> list[dict[str, Any]]:
+        """Stored entries, newest first; an unreadable or edited one is skipped."""
+        return self.records_tolerant()[0]
 
     def get(self, decision_id: str) -> dict[str, Any]:
         """One entry, checked against its own digest."""
@@ -365,6 +370,10 @@ class PretrainingDecisionService:
         ):
             raise ValueError("这份决定的内容与其记录不一致。")
         return dict(record)
+
+    def decorate(self, record: dict[str, Any], session: IntakeSession | None) -> dict[str, Any]:
+        """Public view of one stored entry with its current or historical state."""
+        return self._with_state(record, session)
 
     def _with_state(self, record: dict[str, Any], session: IntakeSession | None) -> dict[str, Any]:
         state, reason = "current", None

@@ -79,12 +79,13 @@ def verified_gguf_model(model: EvaluationModel) -> dict[str, Any]:
     run_root = adapter.parent.parent
     if not run_root.is_dir() or not (adapter.parent / "run.json").is_file():
         raise ValueError("本地训练来源不可核验；不能把独立 GGUF 冒充工作台训练产物。")
-    run = TrainingRunService(run_root).get_status(evidence.get("run_id") or "")
+    run = TrainingRunService(run_root, read_only=True).get_status(evidence.get("run_id") or "")
     plan = plan_model_export(
         run,
         directory,
         export_format="gguf",
         quantization=str(evidence.get("quantization")),
+        trial_export=evidence.get("trial_export", False),
         _verify_content=True,
     )
     if plan["status"] != "already_exported":

@@ -695,3 +695,65 @@ def test_fixed_suite_compares_actual_different_train_versions_without_expanding_
         assert case["original_rows"][0]["source_digest"] == session.full_data.sources["main"].digest
     with pytest.raises(ValueError, match="数据版本"):
         EvaluationDiagnostics(reports[0], revised)
+
+
+def test_short_unique_extraction_can_use_the_default_exact_protocol(tmp_path, model_paths):
+    from src.workbench.baseline_analysis import propose_baseline_analysis
+    from src.workbench.business_evaluation import default_evaluation_protocol
+    from tests.unit.keyless_confirmation import confirm_inputs
+
+    data = (
+        "编号,描述,工单号\n"
+        + "".join(f"{index},提取工单 ID-{index:03d},ID-{index:03d}\n" for index in range(40))
+    ).encode()
+    service = IntakeService(tmp_path / "extraction")
+    session = service.create("从描述中抽取工单号", "sample.csv", data)
+    analysis = propose_baseline_analysis(session, target_column="工单号", group_columns=["编号"])
+    assert analysis.recipe.targets[0].value_kind == "unspecified"
+    session = confirm_inputs(service, session, analysis)
+    session = service.apply_analysis(session, analysis, model="baseline-deterministic")
+    session = service.confirm(session.session_id, session.revision)
+    session = service.validate_full_data(session.session_id, session.revision, "full.csv", data)
+    session = service.confirm_full_data(session.session_id, session.revision)
+    session = service.materialize_dataset(session.session_id, session.revision)
+    protocol = default_evaluation_protocol(session)
+    assert protocol.scorer == "classification_exact"
+    result = BusinessEvaluationService(tmp_path / "extraction-reports").compare(
+        session, model_paths, protocol, runtime_factory=fixture_factory(session, [])
+    )
+    assert result.status == "completed"
+    assert result.models[-1]["metrics"]["exact_match"] == 1.0
+
+
+def test_parent_round_must_belong_to_the_task_and_frozen_holdouts(task, tmp_path):
+    from src.workbench.evaluation_suites import EvalSuiteService
+    from src.workbench.training_runs import verify_comparison_parent
+
+    service, original = task
+    reference = EvalSuiteService(tmp_path / "suites").freeze(original)
+    current = service.materialize_dataset(
+        original.session_id,
+        original.revision,
+        evaluation_suite=reference,
+        registry_root=tmp_path / "registry",
+    )
+    parent = {
+        "run_id": "wb-" + "1" * 32,
+        "session_id": original.session_id,
+        "dataset_version": original.dataset.version,
+        "status": "succeeded",
+    }
+    candidate = {"run_id": "wb-" + "2" * 32}
+    root = tmp_path / "runs"
+    directory = root / parent["run_id"]
+    directory.mkdir(parents=True)
+    (directory / "session.json").write_text(original.model_dump_json())
+    verify_comparison_parent(current, candidate, parent, training_root=root)
+    with pytest.raises(ValueError, match="当前任务"):
+        verify_comparison_parent(
+            current, candidate, {**parent, "session_id": "other"}, training_root=root
+        )
+    with pytest.raises(ValueError, match="无法核验"):
+        verify_comparison_parent(
+            current, candidate, {**parent, "dataset_version": "changed"}, training_root=root
+        )

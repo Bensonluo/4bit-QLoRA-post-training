@@ -105,6 +105,170 @@ class IterationService:
             record for record in records if session_id is None or record["session_id"] == session_id
         ]
 
+    def list_iterations_tolerant(self, session_id=None) -> tuple[list[dict], int]:
+        """Readable iterations newest first and a count of rows whose snapshot is unreadable."""
+        if self.read_only and not self.database.exists():
+            return [], 0
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT snapshot FROM iterations ORDER BY rowid DESC"
+                ).fetchall()
+        except sqlite3.Error:
+            return [], 1
+        records: list[dict] = []
+        unreadable = 0
+        for row in rows:
+            try:
+                record = json.loads(row[0])
+                if (
+                    not isinstance(record, dict)
+                    or not isinstance(record.get("session_id"), str)
+                    or not record["session_id"].strip()
+                ):
+                    raise ValueError("改进轮次缺少任务身份。")
+                if session_id is not None and record["session_id"] != session_id:
+                    continue
+                records.append(record)
+            except (ValueError, TypeError):
+                unreadable += 1
+        return records, unreadable
+
+    @staticmethod
+    def _parse_development_decision(raw: str, identity: str, session_id: str, run_id: str) -> dict:
+        record = json.loads(raw)
+        if (
+            not isinstance(record, dict)
+            or record.get("kind") != "direct_development_decision"
+            or record.get("status") != "decided"
+            or record.get("decision_id") != identity
+            or record.get("session_id") != session_id
+            or record.get("run_id") != run_id
+            or record.get("decision") not in ITERATION_DECISIONS
+            or content_digest(
+                {key: value for key, value in record.items() if key != "record_digest"}
+            )
+            != record.get("record_digest")
+        ):
+            raise ValueError("开发决定记录的身份或摘要不一致。")
+        return record
+
+    def list_development_decisions_tolerant(self, session_id=None) -> tuple[list[dict], int]:
+        """Direct candidate decisions, separate from proposed/managed iterations."""
+        if not self.database.exists():
+            return [], 0
+        try:
+            with self._connect() as connection:
+                if not connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='development_decisions'"
+                ).fetchone():
+                    return [], 0  # an older workbench, before direct comparisons could be decided
+                rows = connection.execute(
+                    "SELECT id, session_id, run_id, snapshot FROM development_decisions "
+                    "WHERE (? IS NULL OR session_id=?) ORDER BY rowid DESC",
+                    (session_id, session_id),
+                ).fetchall()
+        except sqlite3.Error:
+            return [], 1
+        records: list[dict] = []
+        unreadable = 0
+        for identity, task_id, run_id, raw in rows:
+            try:
+                records.append(self._parse_development_decision(raw, identity, task_id, run_id))
+            except (ValueError, TypeError):
+                unreadable += 1
+        return records, unreadable
+
+    def record_development_decision(
+        self,
+        session: IntakeSession,
+        run_id: str,
+        evaluation_id: str,
+        decision: str,
+        reason: str,
+        *,
+        expected_id: str | None = None,
+    ) -> dict:
+        """Record an operator's first (or other standalone) candidate decision without inventing an iteration."""
+        require_writable(self.read_only)
+        if (
+            decision not in ITERATION_DECISIONS
+            or not isinstance(reason, str)
+            or not reason.strip()
+            or len(reason) > 2000
+        ):
+            raise ValueError("请选择开发决定并说明业务理由（最长 2000 字）。")
+        run = self.training.get_status(run_id)
+        if (
+            run.get("session_id") != session.session_id
+            or run.get("status") != "succeeded"
+            or session.dataset is None
+            or run.get("dataset_version") != session.dataset.version
+        ):
+            raise ValueError("开发决定必须关联当前任务数据版本的已成功训练。")
+        report = self.evaluations.get_report(evaluation_id)
+        from src.workbench.comparison_evidence import assess_report_models
+        from src.workbench.task_evidence import report_owned_by_task
+
+        if not report_owned_by_task(report, session, [run]):
+            raise ValueError("开发报告与任务、训练版本或模型产物身份不一致。")
+        EvaluationDiagnostics(report, session)
+        eligibility = assess_report_models(report)
+        if not eligibility.allowed and decision != "insufficient_evidence":
+            raise ValueError("当前开发报告尚不足以作出受控比较决定，需记录证据不足或补齐证据。")
+        # A managed iteration already has a dedicated proposal and decision record.
+        related = self.list_iterations(session_id=session.session_id)
+        if any(run_id in (row.get("new_run_id"), row.get("effective_run_id")) for row in related):
+            raise ValueError("此模型属于改进轮次，请在对应轮次中记录决定。")
+        suite = report.dataset.get("evaluation_suite")
+        facts = {
+            "kind": "direct_development_decision",
+            "status": "decided",
+            "session_id": session.session_id,
+            "session_revision": session.revision,
+            "dataset_version": session.dataset.version,
+            "run_id": run_id,
+            "evaluation_id": evaluation_id,
+            "evaluation_report_digest": content_digest(asdict(report)),
+            "comparison_key": report.comparison_key,
+            "suite_id": suite.get("suite_id") if suite else None,
+            "evaluation_suite": suite,
+            "decision": decision,
+            "decision_reason": reason.strip(),
+            "decision_metric": decision_metric_for_protocol(report.protocol),
+        }
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS development_decisions (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, run_id TEXT NOT NULL, snapshot TEXT NOT NULL)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS development_decisions_run ON development_decisions(session_id, run_id)"
+            )
+            row = connection.execute(
+                "SELECT id, session_id, run_id, snapshot FROM development_decisions "
+                "WHERE session_id=? AND run_id=? ORDER BY rowid DESC LIMIT 1",
+                (session.session_id, run_id),
+            ).fetchone()
+            latest = (
+                self._parse_development_decision(row[3], row[0], row[1], row[2]) if row else None
+            )
+            if latest is not None and all(latest.get(key) == value for key, value in facts.items()):
+                return latest
+            if expected_id != (latest["decision_id"] if latest else None):
+                raise ValueError("开发决定已更新，请重新读取并核对后提交。")
+            record = {
+                **facts,
+                "decision_id": "dd-" + uuid4().hex,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+            }
+            record["record_digest"] = content_digest(record)
+            connection.execute(
+                "INSERT INTO development_decisions VALUES (?, ?, ?, ?)",
+                (record["decision_id"], session.session_id, run_id, canonical(record)),
+            )
+        return record
+
     def _snapshot(self, run_id):
         return IntakeSession.model_validate_json(
             (self.training._directory(run_id) / "session.json").read_text()

@@ -13,6 +13,8 @@ Start recruiting in week one. Register one first real task per participant befor
 3. At the first request for help, record the step, elapsed time and category. Offer help so the trial can continue. Mark later milestones assisted. A decision reached independently before later help remains independent.
 4. Obtain a business review of the reasoning and result against the original criteria. Review the same workload under the previous process. Schedule a check at day 14 or the next normal business cycle. Record whether the team had already returned with a new batch before prompting.
 
+Product entry points for the session: the local workbench opens on 任务总览 to resume a task and read its next action; the task workflow, correction review and delivery handoff are on 目标与数据; an exported model can be tried on 模型试用. The CLI equivalents remain documented in [Agent setup](../agent-setup.md). Earlier validation records are preserved unchanged.
+
 ## Private observation sheet
 
 | Field | Entry |

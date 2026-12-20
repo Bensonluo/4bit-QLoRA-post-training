@@ -535,6 +535,89 @@ class IntakeService:
             )
         return updated
 
+    def correction_application_records(self, proposal_id: str | None = None) -> list[dict]:
+        """Read committed correction receipts, including on pre-correction stores."""
+        if not self.database.exists():
+            return []
+        with self._connect() as connection:
+            if (
+                connection.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name='correction_applications'"
+                ).fetchone()
+                is None
+            ):
+                return []
+            query = "SELECT proposal_id,snapshot FROM correction_applications"
+            rows = (
+                connection.execute(query).fetchall()
+                if proposal_id is None
+                else connection.execute(query + " WHERE proposal_id=?", (proposal_id,)).fetchall()
+            )
+        records = []
+        for identity, payload in rows:
+            try:
+                record = json.loads(payload)
+                if not isinstance(record, dict) or record.get("proposal_id") != identity:
+                    raise ValueError("纠正应用记录与存储身份不一致。")
+                records.append(record)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("纠正应用记录无法核验。") from exc
+        return records
+
+    def publish_correction_application(
+        self,
+        expected_revision: int,
+        revisions: list[IntakeSession],
+        application: dict,
+    ) -> None:
+        """Publish the validated, confirmed and materialized revision history atomically.
+
+        The caller has prepared the immutable files and explicit review. No live
+        data state or durable application receipt changes unless the entire
+        compare-and-swap succeeds. This also makes a lost response replayable.
+        """
+        self._require_writable()
+        session_id = application["session_id"]
+        if len(revisions) != 3 or any(
+            value.session_id != session_id or value.revision != expected_revision + index
+            for index, value in enumerate(revisions, start=1)
+        ):
+            raise ValueError("纠正应用的新修订身份不一致。")
+        if (
+            revisions[0].dataset is not None
+            or revisions[0].full_data is None
+            or revisions[0].full_data.status != "review"
+            or revisions[1].dataset is not None
+            or revisions[1].full_data is None
+            or revisions[1].full_data.status != "confirmed"
+            or not dataset_is_current(revisions[2])
+        ):
+            raise ValueError("纠正应用缺少完整验证、确认与物化证据。")
+        rows = []
+        for value in revisions:
+            snapshot = value.model_copy(deep=True)
+            snapshot.updated_at = datetime.now(timezone.utc).isoformat()
+            snapshot.label_verification = None
+            rows.append((session_id, snapshot.revision, snapshot.model_dump_json()))
+        with self._connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            _, revision, payload = rows[-1]
+            result = connection.execute(
+                "UPDATE sessions SET revision=?, snapshot=? WHERE id=? AND revision=?",
+                (revision, payload, session_id, expected_revision),
+            )
+            if result.rowcount != 1:
+                raise ValueError("任务已更新，请重新读取后继续；没有覆盖其他修改。")
+            connection.executemany("INSERT INTO revisions VALUES (?, ?, ?)", rows)
+            connection.execute(
+                "CREATE TABLE IF NOT EXISTS correction_applications "
+                "(proposal_id TEXT PRIMARY KEY, snapshot TEXT NOT NULL)"
+            )
+            connection.execute(
+                "INSERT INTO correction_applications VALUES (?, ?)",
+                (application["proposal_id"], json.dumps(application, ensure_ascii=False)),
+            )
+
     def create(
         self,
         goal: str,
@@ -684,6 +767,21 @@ class IntakeService:
             except ValueError:  # 含 pydantic ValidationError 与 json 解析错
                 corrupt += 1
         return sessions, corrupt
+
+    def revision_snapshot(self, session_id: str, revision: int) -> IntakeSession:
+        """Read the exact historical task state without relabelling it as current."""
+        if not re.fullmatch(r"[0-9a-f]{32}", session_id) or type(revision) is not int:
+            raise ValueError("无效任务修订身份。")
+        if not self.database.is_file():
+            raise ValueError("找不到历史任务修订。")
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT id, revision, snapshot FROM revisions WHERE id=? AND revision=?",
+                (session_id, revision),
+            ).fetchone()
+        if row is None:
+            raise ValueError("找不到历史任务修订。")
+        return self._validated_snapshot(*row)
 
     def dataset_snapshot(self, session_id: str, dataset_version: str) -> IntakeSession:
         """Find the recorded context used by a historical report, never relabel current rows."""

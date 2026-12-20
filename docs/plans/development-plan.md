@@ -2,9 +2,9 @@
 
 [Product roadmap](roadmap.md) · [Acceptance checklist](acceptance.md) · [Human pilot](pilot.md)
 
-**One remaining implementation assignment — C1 through D3.** The roadmap contains 20 engineering tickets. A1–A6 and B1–B5 (11/20) have passed independent engineering review after corrections. Nine tickets remain. Complete the entire remaining assignment in one implementation run and deliver one integrated handoff for final review.
+**Engineering review complete — A1 through D3 (20/20 accepted).** The integrated implementation and independent corrections have passed review. The [final verdict](acceptance.md#independent-final-review) records the validated scope, real offline runtime results and outstanding human pilot. There are no outstanding implementation tickets in this roadmap; pilot outcomes determine the next product work.
 
-## Copy this assignment into the implementing model
+## Completed implementation assignment (historical)
 
 ```text
 Complete the entire remaining TuneSmith roadmap: C1, C2, C3, C4, C5, C6,
@@ -78,15 +78,15 @@ The implementation state starts at **queued**. Use **working**, **blocked** or *
 | [B3](delivery/02-baselines.md#b3) | Score the imported baseline and retain failures | B2 | ready for review | accepted |
 | [B4](delivery/02-baselines.md#b4) | Present the comparison and a common workload cost estimate | B3 | ready for review | accepted |
 | [B5](delivery/02-baselines.md#b5) | Save a reasoned pre-training decision | B4 | ready for review | accepted |
-| [C1](delivery/03-evidence.md#c1) | Derive the next task action from verified records | A5, B5 | queued | — |
-| [C2](delivery/03-evidence.md#c2) | Open task evidence from both evaluation pages | C1 | queued | — |
-| [C3](delivery/03-evidence.md#c3) | Qualify comparisons and show regressions first | C2, B3 | queued | — |
-| [C4](delivery/03-evidence.md#c4) | Add optional minimum independent group criteria | A3 | queued | — |
-| [C5](delivery/03-evidence.md#c5) | Bind correction proposals and check holdouts | C1 | queued | — |
-| [C6](delivery/03-evidence.md#c6) | Apply reviewed corrections to a new training revision | C5, C3 | queued | — |
-| [D1](delivery/04-handoff.md#d1) | Separate adoption, acceptance and export evidence | C3, C4 | queued | — |
-| [D2](delivery/04-handoff.md#d2) | Recheck one exported artifact in the intended runtime | D1 | queued | — |
-| [D3](delivery/04-handoff.md#d3) | Verify repeat use and compile the review package | A6, B5, C6, D2 | queued | — |
+| [C1](delivery/03-evidence.md#c1) | Derive the next task action from verified records | A5, B5 | ready for review | accepted |
+| [C2](delivery/03-evidence.md#c2) | Open task evidence from both evaluation pages | C1 | ready for review | accepted |
+| [C3](delivery/03-evidence.md#c3) | Qualify comparisons and show regressions first | C2, B3 | ready for review | accepted |
+| [C4](delivery/03-evidence.md#c4) | Add optional minimum independent group criteria | A3 | ready for review | accepted |
+| [C5](delivery/03-evidence.md#c5) | Bind correction proposals and check holdouts | C1 | ready for review | accepted |
+| [C6](delivery/03-evidence.md#c6) | Apply reviewed corrections to a new training revision | C5, C3 | ready for review | accepted |
+| [D1](delivery/04-handoff.md#d1) | Separate adoption, acceptance and export evidence | C3, C4 | ready for review | accepted |
+| [D2](delivery/04-handoff.md#d2) | Recheck one exported artifact in the intended runtime | D1 | ready for review | accepted |
+| [D3](delivery/04-handoff.md#d3) | Verify repeat use and compile the review package | A6, B5, C6, D2 | ready for review | accepted |
 
 **Delivery boundary** — A1–B5 provide the accepted input and first-decision foundation. C1–D3 finish the evidence, revision, handoff and repeat-use workflow as a single implementation assignment. Run focused checks and keep receipts as work progresses; bring the combined result to independent review after D3. A missing human pilot does not block unrelated engineering.
 

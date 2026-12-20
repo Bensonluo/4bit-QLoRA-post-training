@@ -288,3 +288,22 @@ def test_frozen_acceptance_card_renders_gate_arithmetic_line(acceptance_page):
         "（每题占通过率 10 个百分点）。"
     )
     assert any(gate_line in item.value for item in page.markdown)
+
+
+def test_optional_group_criterion_and_count_only_preview(acceptance_page):
+    session, page, records, calls = acceptance_page
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert page.number_input(key="acceptance_min_groups_successful-run").value is None
+    assert any("只显示分组数量" in item.value for item in page.caption)
+    next(item for item in page.text_area if item.label == "最终业务验收标准").input(
+        "至少九成分类严格正确，且至少三个独立业务分组"
+    )
+    page.number_input(key="acceptance_min_score_successful-run").set_value(90.0)
+    page.number_input(key="acceptance_min_cases_successful-run").set_value(20)
+    page.number_input(key="acceptance_min_groups_successful-run").set_value(3)
+    button(page, "冻结此模型与业务验收标准").click().run()
+    assert not page.exception
+    assert calls[-1][0] == "prepare"
+    assert calls[-1][3]["minimum_groups"] == 3
+    assert records[0]["criteria"]["minimum_groups"] == 3

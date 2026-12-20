@@ -1,24 +1,55 @@
 """Select an immutable public archive without mixing it into local run records."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from pathlib import Path
 
 import streamlit as st
 
 from ui import runtime
 
+PUBLIC_SOURCE = "公开历史验证"
+TASK_SOURCE = "当前任务证据"
 
-def render_archive_source(*, key: str, local_label: str) -> bool:
-    public = "公开历史验证"
+
+@dataclass(frozen=True)
+class EvidenceSource:
+    """Source chosen by the shared selector; truthy only for the public archive."""
+
+    name: str
+
+    def __bool__(self) -> bool:
+        return self.name == "public"
+
+
+def render_archive_source(
+    *,
+    key: str,
+    local_label: str,
+    task_label: str | None = None,
+    default_task: bool = False,
+) -> bool | EvidenceSource:
+    choices = [local_label]
+    if task_label:
+        choices.append(task_label)
+    choices.append(PUBLIC_SOURCE)
+    if default_task and task_label:
+        default = task_label
+    else:
+        default = PUBLIC_SOURCE if runtime.DISPLAY_ONLY else local_label
     selected = st.segmented_control(
         "记录来源",
-        [local_label, public],
-        default=public if runtime.DISPLAY_ONLY else local_label,
+        choices,
+        default=default,
         selection_mode="single",
         required=True,
         key=f"{key}-source",
     )
-    if selected != public:
-        return False
+    if selected == task_label and task_label:
+        return EvidenceSource("task")
+    if selected != PUBLIC_SOURCE:
+        return EvidenceSource("local") if task_label else False
     from ui.components.showcase import render_history
 
     with st.container(horizontal=True, gap="medium"):
@@ -29,7 +60,7 @@ def render_archive_source(*, key: str, local_label: str) -> bool:
         if st.button("打开目标与数据", key=f"{key}-browse-task", icon=":material/assignment:"):
             st.switch_page("views/07_Data_Intake.py")
     render_history(Path(__file__).resolve().parents[2], key_prefix=key)
-    return True
+    return EvidenceSource("public") if task_label else True
 
 
 def archive_link() -> None:

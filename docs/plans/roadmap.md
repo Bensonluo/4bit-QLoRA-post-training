@@ -4,7 +4,7 @@
 
 [Development queue](development-plan.md) · [Independent acceptance](acceptance.md) · [Pilot worksheet](pilot.md) · [Long-term product goal](north-star.md)
 
-This roadmap translates the existing north star into the next four delivery phases. Day ranges are planning estimates from kickoff for a small team. The engineering work and human trials have separate completion criteria. The owner's final review remains open.
+This roadmap translates the existing north star into the next four delivery phases. Day ranges are planning estimates from kickoff for a small team. The engineering work and human trials have separate completion criteria. The 20 engineering tickets have passed [independent review](acceptance.md#independent-final-review). Human validation remains open.
 
 ## Who should try it first
 

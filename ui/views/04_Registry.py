@@ -199,6 +199,48 @@ st.dataframe(
 
 st.divider()
 
+
+# ── Delivery handoff summary (read-only; no alias or stage changes) ──
+def _render_registry_handoff(model: str, choices: list[str]) -> None:
+    from src.workbench.registry_link import version_lineage
+    from src.workbench.training_runs import TrainingRunService
+    from ui.components.delivery_handoff import render_delivery_handoff
+
+    st.subheader("交付交接摘要（只读）")
+    st.caption(
+        "分别显示开发决定、测试模型的独立验收、以及导出产物核验；查看不会更改别名、阶段或部署。"
+    )
+    selected = st.selectbox("查看哪个注册版本的交接摘要", choices, key="registry_handoff_version")
+    lineage = version_lineage(model, selected, MLFLOW_TRACKING_URI)
+    if lineage.get("status") == "workbench" and lineage.get("workbench_run_id"):
+        project_root = Path(__file__).resolve().parents[2]
+        try:
+            run = TrainingRunService(
+                project_root / "outputs/workbench/training",
+                project_root=project_root,
+                read_only=True,
+            ).get_status(lineage["workbench_run_id"])
+        except Exception as exc:
+            st.caption(f"无法读取该版本关联的工作台训练记录：{exc}")
+        else:
+            if any(
+                lineage.get(key) != run.get(key) for key in ("dataset_version", "config_digest")
+            ):
+                st.caption("注册版本的训练数据或配置血缘无法匹配当前记录；请核对来源。")
+                return
+            # A registry version can be copied from any export directory, or contain
+            # different bytes. A same-run default local folder is not proof of it.
+            st.caption("以下核对注册版本的训练来源。注册表中的文件内容未在此页做同题核验。")
+            render_delivery_handoff(run, artifact_dir=None, project_root=project_root)
+    elif lineage.get("status") == "external":
+        st.caption("这个版本来自旧体系或其他训练入口，没有工作台交接摘要。")
+    else:
+        st.caption(lineage.get("message") or "该版本当前没有可读取的工作台交接摘要。")
+
+
+_render_registry_handoff(model_name, [str(v) for v in model_versions["version"].tolist()])
+st.divider()
+
 # ── Alias actions (recommended path) ─────────────────────────────
 
 st.subheader("别名（Aliases）")

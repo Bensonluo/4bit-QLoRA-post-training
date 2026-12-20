@@ -650,7 +650,7 @@ def show_business_scoring() -> None:
                     st.error(str(exc))
 
 
-def show_final_acceptance(run: dict) -> None:
+def show_final_acceptance(run: dict, *, focus: bool = False) -> None:
     """Keep frozen single-model final evidence separate from development and Agent tools."""
     from src.workbench.acceptance import AcceptanceService
     from src.workbench.business_evaluation import EvaluationModel, EvaluationProtocol
@@ -662,7 +662,7 @@ def show_final_acceptance(run: dict) -> None:
         **read_only_options,
     )
     run_id = run["run_id"]
-    with st.expander("按业务标准做最终验收"):
+    with st.expander("按业务标准做最终验收", expanded=focus):
         st.caption(
             "选定这一模型，在固定独立测试题上验收。先写清业务标准、最低通过率及最低测试题数，再冻结条款并执行。执行会暴露题目，换门槛或换题集标识不能把旧题变成新盲测；最终题和坏例不会交给 Agent 优化。"
         )
@@ -693,6 +693,18 @@ def show_final_acceptance(run: dict) -> None:
             with st.expander("📋 任务规约（冻结验收条款前的口径）"):
                 # 与 task-spec-show、训练启动前折叠区同源(summarize_task_spec 单一来源)。
                 spec = show_current_task_spec(session.session_id)
+            from src.workbench.acceptance import independent_group_count
+            from src.workbench.evaluation_suites import evaluation_cases
+
+            try:
+                preview_cases = evaluation_cases(session, split="test")["records"]
+            except (ValueError, RuntimeError, OSError):
+                preview_cases = None
+            preview_groups = (
+                independent_group_count(preview_cases, sorted(recipe.group_columns))
+                if preview_cases is not None
+                else None
+            )
             with st.form(f"acceptance_prepare_{run_id}"):
                 standard = st.text_area(
                     "最终业务验收标准", placeholder="说明什么样的回答可交付，以及哪些错误不能接受。"
@@ -711,6 +723,23 @@ def show_final_acceptance(run: dict) -> None:
                     step=1,
                     key=f"acceptance_min_cases_{run_id}",
                 )
+                minimum_groups = st.number_input(
+                    "最低独立分组数（可选）",
+                    min_value=1,
+                    value=None,
+                    step=1,
+                    key=f"acceptance_min_groups_{run_id}",
+                )
+                if preview_groups is None:
+                    st.caption(
+                        "当前固定测试题的独立分组：未知（缺少可信业务分组字段）；"
+                        "若填写最低分组数，执行时将判证据不足。只显示分组数量，不显示题目内容。"
+                    )
+                else:
+                    st.caption(
+                        f"当前固定测试题的独立分组：{preview_groups} 组（按业务分组字段与相同模型输入连通计算；"
+                        "只显示分组数量，不显示题目内容）。"
+                    )
                 generation_limit = st.number_input(
                     "验收每题最大生成 token 数",
                     min_value=1,
@@ -766,6 +795,11 @@ def show_final_acceptance(run: dict) -> None:
                                 "minimum_score": minimum_score / 100,
                                 "minimum_cases": int(minimum_cases),
                                 "business_standard": standard.strip(),
+                                **(
+                                    {"minimum_groups": int(minimum_groups)}
+                                    if minimum_groups is not None
+                                    else {}
+                                ),
                             },
                             task_spec=spec,
                         )
@@ -789,9 +823,13 @@ def show_final_acceptance(run: dict) -> None:
             identity = record["acceptance_id"]
             st.write(f"**最终验收 {identity}**")
             st.write("**已冻结业务标准：** " + record["criteria"]["business_standard"])
-            st.write(
-                f"最低通过率 {record['criteria']['minimum_score']:.1%} · 最低测试题数 {record['criteria']['minimum_cases']}"
+            criteria_line = (
+                f"最低通过率 {record['criteria']['minimum_score']:.1%} · "
+                f"最低测试题数 {record['criteria']['minimum_cases']}"
             )
+            if record["criteria"].get("minimum_groups") is not None:
+                criteria_line += f" · 最低独立分组数 {record['criteria']['minimum_groups']}"
+            st.write(criteria_line)
             if record.get("exposure_note"):
                 st.warning(record["exposure_note"])
             if record.get("blind_test") is False:
@@ -843,6 +881,12 @@ def show_final_acceptance(run: dict) -> None:
                     st.write(f"**实际通过率：** {result['score']:.1%}")
                 if "reviewed_cases" in result:
                     st.write(f"已记录 {result['reviewed_cases']} 题判断，剩余题目需核对。")
+                if "independent_groups" in result:
+                    groups = result["independent_groups"]
+                    st.write(
+                        "独立分组："
+                        + (f"{groups} 组" if groups is not None else "未知（缺少可信业务分组信息）")
+                    )
                 if result.get("reason"):
                     st.info(result["reason"])
             from src.workbench.report_summary import summarize_acceptance
@@ -1188,7 +1232,9 @@ def show_adapter_report(report: dict, adapter: dict | None, *, title: str) -> No
             st.json({"config": adapter.get("config", {}), "examples": adapter.get("examples", [])})
 
 
-def show_business_comparison(report, *, key: str) -> None:
+def show_business_comparison(
+    report, *, key: str, task_owned: bool = True, standalone_run: bool = False
+) -> None:
     """Show complete stored outputs with the denominator and scoring limits visible."""
     if report.status == "completed":
         st.info("开发集对照已完成；仍需按业务标准判断是否达到目标。")
@@ -1196,6 +1242,18 @@ def show_business_comparison(report, *, key: str) -> None:
         st.warning("对照已完成，包含失败或截断记录；它们保留在评分分母中。")
     else:
         st.error("评测尚未完整完成，不能作为完整的模型对照结果。")
+    from src.workbench.comparison_evidence import ComparisonEligibility, assess_report_models
+    from ui.components.comparison_outcomes import (
+        render_eligibility,
+        render_outcome_comparison,
+    )
+
+    eligibility = (
+        assess_report_models(report)
+        if task_owned
+        else ComparisonEligibility(False, ("与本任务训练产物的归属尚未核验。",))
+    )
+    render_eligibility(eligibility)
     if report.protocol["scorer"] == "open_review":
         st.warning("这是开放任务，尚无业务评分规则；以下输出待业务核对，没有认定微调效果通过。")
     for note in report.notes:
@@ -1259,11 +1317,42 @@ def show_business_comparison(report, *, key: str) -> None:
     if dominant_models:
         st.warning(dominant_warning_sentence(dominant_models))
     st.dataframe(summaries, hide_index=True, width="stretch")
+    if eligibility.allowed and len(report.models) >= 2:
+        columns = st.columns(2)
+        with columns[0]:
+            left_index = st.selectbox(
+                "对照左侧模型",
+                range(len(report.models)),
+                index=0,
+                format_func=lambda index: report.models[index]["label"],
+                key=f"comparison-left-{key}-{report.evaluation_id}",
+            )
+        with columns[1]:
+            right_options = [i for i in range(len(report.models)) if i != left_index]
+            right_key = f"comparison-right-{key}-{report.evaluation_id}"
+            if st.session_state.get(right_key) not in right_options:
+                st.session_state[right_key] = right_options[-1]
+            right_index = st.selectbox(
+                "对照右侧模型",
+                right_options,
+                format_func=lambda index: report.models[index]["label"],
+                key=right_key,
+            )
+        render_outcome_comparison(
+            report.models[left_index],
+            report.models[right_index],
+            eligibility=eligibility,
+            key_prefix=f"comparison-outcome-{key}-{report.evaluation_id}",
+            show_eligibility=False,
+        )
     from src.workbench.report_summary import summarize_comparison
 
     with st.expander("用大白话解读这份对照(观察事实,不是达标结论)"):
-        for line in summarize_comparison(report):
-            st.write(line)
+        if task_owned:
+            for line in summarize_comparison(report):
+                st.write(line)
+        else:
+            st.caption("仅可查看这份历史报告的记录；当前任务证据需重新核验。")
     all_rows = {row["index"]: row for model_result in report.models for row in model_result["rows"]}
     if all_rows:
         selected = st.selectbox(
@@ -1354,9 +1443,24 @@ def show_business_comparison(report, *, key: str) -> None:
         "Agent 会结合业务目标、当前方案、训练配置与监督检查、实际评测输出和坏例分析。解读给出事实、待核查原因和建议，不自动修改数据或启动下一轮训练。"
     )
     evaluation_root = PROJECT_ROOT / "outputs/workbench/evaluations"
-    current_report = session.dataset is not None and session.dataset.version == report.dataset.get(
-        "version"
+    current_report = (
+        task_owned
+        and session.dataset is not None
+        and session.dataset.version == report.dataset.get("version")
     )
+    if standalone_run and task_owned:
+        from ui.components.development_decision import render_development_decision
+
+        render_development_decision(
+            iteration_service,
+            service,
+            session,
+            key,
+            report,
+            eligible=eligibility.allowed,
+            current_report=current_report,
+            read_only=DISPLAY_ONLY,
+        )
     report_authorized = True
     if not is_local_endpoint(base_url):
         report_authorized = (
@@ -1772,7 +1876,15 @@ scope = "样例" if session.source.scope == "sample" else "全量资料"
 st.caption(
     f"{session.source.name} · {len(session.source.rows)} 条{scope} · 任务 {short_task_id(session.session_id)}"
 )
-preparation_progress(session)
+try:
+    from src.workbench.task_next_action import load_task_records
+
+    _task_records = load_task_records(PROJECT_ROOT, sessions=[session], read_only=True)
+except (OSError, ValueError, sqlite3.Error, TypeError):
+    _task_records = None
+_current_task_state = preparation_progress(
+    session, records=_task_records, project_root=str(PROJECT_ROOT)
+)
 source_notes = any(
     session.profile.get(key)
     for key in ("merged_note", "formula_note", "hidden_note", "blank_note", "dup_header_note")
@@ -2001,6 +2113,7 @@ with st.expander("数据来源与读取说明"):
     if not source_notes:
         show_fact_notes(session.profile)
 if iterations:
+    st.html('<div id="ts-iterations"></div>')
     st.subheader("改进轮次与当前下一步")
     iteration_states = {
         "proposed": "待确认假设",
@@ -2018,7 +2131,8 @@ if iterations:
         execution_managed = bool(execution and execution["status"] in execution_managed_states)
         with st.expander(
             f"改进 {identity[:11]} · {iteration_states.get(iteration['status'], iteration['status'])}",
-            expanded=iteration["status"] != "decided",
+            expanded=iteration["status"] != "decided"
+            or getattr(_current_task_state, "anchor", None) == identity,
         ):
             st.write("**改进假设：** " + iteration["hypothesis"])
             st.write("**预期变化：** " + iteration["expected_outcome"])
@@ -3710,6 +3824,14 @@ if dataset is not None:
         st.info(
             f"本轮沿用固定题集 {fixed_suite['suite_id'][:12]}：开发 {fixed_suite['case_counts']['validation']} 题，独立测试 {fixed_suite['case_counts']['test']} 题。"
         )
+    from ui.components.correction_apply import render_task_correction_review_section
+
+    render_task_correction_review_section(
+        project_root=PROJECT_ROOT,
+        intake=service,
+        session=session,
+        read_only=DISPLAY_ONLY,
+    )
     # The current-process comparison needs a frozen suite; rendering never freezes one.
     try:
         from ui.components.process_baseline import current_suite
@@ -3724,9 +3846,14 @@ if dataset is not None:
         )
     except (OSError, ValueError):
         has_suite = False
+    st.html('<div id="ts-evidence"></div>')
     with st.expander("对比现有流程（不装模型也能评估）", expanded=has_suite):
         render_process_baseline(session, read_only=DISPLAY_ONLY)
-    with st.expander("训练前的决定（记下理由和依据）"):
+    st.html('<div id="ts-first-decision"></div>')
+    with st.expander(
+        "训练前的决定（记下理由和依据）",
+        expanded=getattr(_current_task_state, "key", None) == "first_decision",
+    ):
         # B5: 一次训练前的决定，本机记录；不启动任务，也不冻结验收标准。
         render_pretraining_decision(session, read_only=DISPLAY_ONLY)
     if next_action(session) in {"ready_for_training_preflight", "preflight_passed"}:
@@ -3856,11 +3983,12 @@ if dataset is not None:
         file_name=f"{dataset.name}-data-config.json",
         mime="application/json",
     )
-    # 三个分区并排一行：四个按钮纵排占掉一屏的一列高度。
-    split_columns = st.columns(3)
+    # Development downloads must not expose the held-out case assignment or answers.
+    # The independent acceptance record owns explicit disclosure of its test evidence.
+    split_columns = st.columns(2)
     for column, (split, label) in zip(
         split_columns,
-        (("train", "训练集"), ("validation", "验证集"), ("test", "独立测试集")),
+        (("train", "训练集"), ("validation", "验证集")),
         strict=True,
     ):
         artifact_path = Path(dataset.paths[split])
@@ -3929,6 +4057,7 @@ except Exception as exc:
     st.warning(f"训练运行记录读取失败，已先隐藏（原因：{exc}）。不影响当前任务的继续使用。")
     training_runs = []
 if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} or training_runs:
+    st.html('<div id="ts-training-runs"></div>')
     st.subheader("用当前数据微调模型")
     st.caption(
         "使用已确认的数据版本和独立分区。选择本地基础模型后重新检查对应 tokenizer，再启动训练。"
@@ -4089,9 +4218,35 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
             run_execution_managed = bool(
                 run_execution and run_execution["status"] in execution_managed_states
             )
+            action_anchor = getattr(_current_task_state, "anchor", None)
+            has_selected_comparison = bool(
+                _task_records
+                and any(
+                    report.evaluation_id == action_anchor
+                    and any(
+                        (item.get("requested_model") or {}).get("adapter_path")
+                        == run.get("output_dir")
+                        for item in report.models
+                    )
+                    for report in _task_records.reports
+                )
+            )
+            has_selected_acceptance = bool(
+                _task_records
+                and any(
+                    item.get("acceptance_id") == action_anchor
+                    and item.get("session_id") == session.session_id
+                    and (item.get("training_provenance") or {}).get("training_run_id") == run_id
+                    and (item.get("model") or {}).get("adapter_path") == run.get("output_dir")
+                    for item in _task_records.acceptances
+                )
+            )
             with st.expander(
                 f"训练 {run_id} · {run_status_names.get(run['status'], run['status'])}",
-                expanded=run["status"] in {"prepared", "blocked", "running", "stopping", "failed"},
+                expanded=run["status"] in {"prepared", "blocked", "running", "stopping", "failed"}
+                or action_anchor == run_id
+                or has_selected_comparison
+                or has_selected_acceptance,
             ):
                 st.write(f"**基础模型：** {run.get('model_path', '')}")
                 st.write(f"**数据版本：** `{run.get('dataset_version', '')}`")
@@ -4353,6 +4508,12 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                     st.json(run["artifacts"])
                 if run["status"] == "succeeded":
                     st.success("本轮训练已完成。先比较开发集表现，独立测试集留待最终业务验收。")
+                    if run.get("output_dir") and action_button(
+                        "用本轮模型试用", key=f"task_chat_{run_id}", icon=":material/chat:"
+                    ):
+                        st.session_state["chat_request"] = str(Path(run["output_dir"]).resolve())
+                        st.session_state["chat_task_base"] = run["model_path"]
+                        st.switch_page("views/06_Chat.py")
                     if DISPLAY_ONLY:
                         st.caption("展示环境暂不读取本地模型注册状态，请在本地工作台查看。")
                     else:
@@ -4420,6 +4581,13 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                 ).strip()
                                 or None
                             )
+                        trial_export = st.checkbox(
+                            "标记为试用导出（尚未替换最终验收）",
+                            value=False,
+                            help="试用导出仍会绑定训练来源与文件摘要，但交接摘要会明确标为试用，不能继承最终验收结论。",
+                            key=f"export_trial_{run_id}",
+                            disabled=DISPLAY_ONLY,
+                        )
                         default_target = default_export_dir(
                             Path(training_service.root),
                             run_id,
@@ -4438,6 +4606,7 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                             export_format=export_format,
                             llama_cpp_dir=llama_cpp_dir,
                             quantization=quantization,
+                            trial_export=trial_export,
                         )
                         export_plan["training_root"] = str(training_service.root)
                         for line in summarize_export(export_plan):
@@ -4453,6 +4622,7 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                             quantization,
                             llama_cpp_dir,
                             str(export_plan["output_dir"]),
+                            bool(trial_export),
                         )
                         result_key = f"export_result_{run_id}"
                         executed_now = False
@@ -4493,6 +4663,9 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                 st.caption(line)
                             with st.expander("查看导出证据 JSON"):
                                 st.json(previous_export[1])
+                    from ui.components.delivery_handoff import render_delivery_handoff
+
+                    render_delivery_handoff(run, artifact_dir=export_plan.get("output_dir"))
                     with st.expander("这次训练花了多少成本（如实估算）"):
                         from src.utils.platform_utils import get_platform
                         from src.workbench.cost_summary import cost_lines, summarize_run_cost
@@ -4573,7 +4746,9 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                             parent_runs = {
                                 item["run_id"]: item
                                 for item in candidate_runs
-                                if item["status"] == "succeeded" and item["run_id"] != run_id
+                                if item["status"] == "succeeded"
+                                and item.get("session_id") == session.session_id
+                                and item["run_id"] != run_id
                             }
                         last_handoff = st.session_state.get(f"export_result_{run_id}")
                         from scripts.setup_gguf_tools import default_destination
@@ -4623,6 +4798,18 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                 if candidate.is_file() and not candidate.is_symlink():
                                     runtime_default = str(candidate)
                                     break
+                        from src.workbench.artifact_recheck import (
+                            ArtifactRecheckService,
+                            preferred_runtime,
+                            readiness_lines,
+                            recheck_lines,
+                        )
+
+                        most_used_runtime = preferred_runtime(
+                            PROJECT_ROOT / "outputs" / "workbench" / "evaluations"
+                        )
+                        if most_used_runtime:
+                            runtime_default = most_used_runtime
                         defaults_key = f"eval_gguf_defaults_{run_id}"
                         old_defaults = st.session_state.get(defaults_key, {})
                         new_defaults = {
@@ -4670,6 +4857,54 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                 help="使用本地 GGUF 工具准备结果中的评测运行器；评测时不会自动下载或编译。",
                                 disabled=DISPLAY_ONLY,
                             ).strip()
+                        recheck_service = ArtifactRecheckService(PROJECT_ROOT)
+                        readiness_key = f"gguf_readiness_result_{run_id}"
+                        if action_button(
+                            "检查产物与运行器就绪",
+                            key=f"gguf_readiness_{run_id}",
+                            disabled=DISPLAY_ONLY or not (gguf_export_dir and gguf_runtime_path),
+                        ):
+                            readiness = recheck_service.readiness(
+                                run,
+                                artifact_dir=Path(gguf_export_dir),
+                                runtime_path=Path(gguf_runtime_path),
+                                session=session,
+                            )
+                            st.session_state[readiness_key] = (
+                                gguf_export_dir,
+                                gguf_runtime_path,
+                                session.revision,
+                                readiness,
+                            )
+                        stored_readiness = st.session_state.get(readiness_key)
+                        if stored_readiness and stored_readiness[:3] == (
+                            gguf_export_dir,
+                            gguf_runtime_path,
+                            session.revision,
+                        ):
+                            st.caption("上次就绪检查；执行时会重新核对文件与运行器。")
+                            for line in readiness_lines(stored_readiness[3]):
+                                st.caption(line)
+                        stored_recheck = st.session_state.get(f"gguf_recheck_result_{run_id}")
+                        if stored_recheck and stored_recheck[:2] == (
+                            gguf_export_dir,
+                            gguf_runtime_path,
+                        ):
+                            st.caption("上次产物核验记录；当前身份以交接摘要为准。")
+                            for line in recheck_lines(stored_recheck[2]):
+                                st.caption(line)
+                            from ui.components.delivery_handoff import render_delivery_handoff
+
+                            render_delivery_handoff(run, artifact_dir=gguf_export_dir, inline=True)
+                            with st.expander("查看本次核验回执 JSON"):
+                                st.json(
+                                    {
+                                        "outcome": stored_recheck[2].get("outcome"),
+                                        "receipt": stored_recheck[2].get("receipt"),
+                                        "cases": stored_recheck[2].get("cases"),
+                                        "groups": stored_recheck[2].get("groups"),
+                                    }
+                                )
                         with st.form(f"evaluate_run_{run_id}"):
                             parent_choice = ""
                             if run_iteration:
@@ -4705,7 +4940,11 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                 "GGUF 与本轮模型同题对照",
                                 disabled=not (gguf_export_dir and gguf_runtime_path),
                             )
-                        if compare_models or compare_gguf:
+                            recheck_artifact = action_submit(
+                                "精确产物同题核验并记录回执",
+                                disabled=not (gguf_export_dir and gguf_runtime_path),
+                            )
+                        if compare_models or compare_gguf or recheck_artifact:
                             try:
                                 with st.spinner("正在使用相同开发集顺序生成并比较实际输出…"):
                                     current_session = service.load(session.session_id)
@@ -4717,13 +4956,48 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                         raise ValueError(
                                             "当前任务或数据已变化，请刷新后重新选择同题对照。"
                                         )
+                                    comparison_protocol = EvaluationProtocol(
+                                        scorer=scorer,
+                                        **(
+                                            {"custom_scoring": custom_scoring}
+                                            if custom_scoring
+                                            else {}
+                                        ),
+                                        fields=tuple(target.label for target in recipe.targets)
+                                        if scorer == "json_fields_exact"
+                                        else (),
+                                        max_new_tokens=int(max_new_tokens),
+                                        strip_whitespace=strip_whitespace,
+                                    )
+                                    if recheck_artifact:
+                                        st.session_state.pop(readiness_key, None)
+                                        st.session_state.pop(f"gguf_recheck_result_{run_id}", None)
+                                        recheck_result = recheck_service.recheck(
+                                            run,
+                                            artifact_dir=Path(gguf_export_dir),
+                                            runtime_path=Path(gguf_runtime_path),
+                                            protocol=comparison_protocol,
+                                            session=current_session,
+                                        )
+                                        st.session_state[f"gguf_recheck_result_{run_id}"] = (
+                                            gguf_export_dir,
+                                            gguf_runtime_path,
+                                            recheck_result,
+                                        )
+                                        st.rerun()
                                     comparison_models = [EvaluationModel("基座", run["model_path"])]
                                     if parent_choice:
                                         parent_run = training_service.get_status(parent_choice)
-                                        if parent_run["status"] != "succeeded":
-                                            raise ValueError(
-                                                "父轮模型尚未成功完成训练，无法进行三模型对照。"
-                                            )
+                                        from src.workbench.training_runs import (
+                                            verify_comparison_parent,
+                                        )
+
+                                        verify_comparison_parent(
+                                            current_session,
+                                            run,
+                                            parent_run,
+                                            training_root=training_service.root,
+                                        )
                                         comparison_models.append(
                                             EvaluationModel(
                                                 "父轮模型",
@@ -4751,19 +5025,7 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                     comparison_report = evaluation_service.compare(
                                         current_session,
                                         comparison_models,
-                                        EvaluationProtocol(
-                                            scorer=scorer,
-                                            **(
-                                                {"custom_scoring": custom_scoring}
-                                                if custom_scoring
-                                                else {}
-                                            ),
-                                            fields=tuple(target.label for target in recipe.targets)
-                                            if scorer == "json_fields_exact"
-                                            else (),
-                                            max_new_tokens=int(max_new_tokens),
-                                            strip_whitespace=strip_whitespace,
-                                        ),
+                                        comparison_protocol,
                                     )
                                     if (
                                         not compare_gguf
@@ -4792,7 +5054,10 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                             for report in evaluation_service.list_reports(
                                 dataset_version=run.get("dataset_version")
                             )
-                            if any(
+                            if report.dataset.get("purpose", "development_only")
+                            == "development_only"
+                            and report.dataset.get("split", "validation") == "validation"
+                            and any(
                                 model_result["requested_model"].get("adapter_path")
                                 == run.get("output_dir")
                                 for model_result in report.models
@@ -4808,11 +5073,45 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                                 f"开发集对照 · {comparison.evaluation_id[:8]} · {comparison.created_at}",
                                 expanded=True,
                             ):
-                                show_business_comparison(comparison, key=run_id)
+                                from src.workbench.task_evidence import report_owned_by_task
+                                from ui.components.task_evidence import open_task_report
+
+                                owned = report_owned_by_task(comparison, session, [run])
+                                show_business_comparison(
+                                    comparison,
+                                    key=run_id,
+                                    task_owned=owned,
+                                    standalone_run=run_iteration is None,
+                                )
+                                handoff_columns = st.columns(2)
+                                with handoff_columns[0]:
+                                    if st.button(
+                                        "在评测证据页打开",
+                                        key=f"open-eval-{run_id}-{comparison.evaluation_id}",
+                                        icon=":material/fact_check:",
+                                        disabled=not owned,
+                                    ):
+                                        open_task_report(
+                                            "views/02_Evaluation.py",
+                                            session.session_id,
+                                            comparison.evaluation_id,
+                                        )
+                                with handoff_columns[1]:
+                                    if st.button(
+                                        "在模型对照页打开",
+                                        key=f"open-compare-{run_id}-{comparison.evaluation_id}",
+                                        icon=":material/compare_arrows:",
+                                        disabled=not owned,
+                                    ):
+                                        open_task_report(
+                                            "views/03_Model_Comparison.py",
+                                            session.session_id,
+                                            comparison.evaluation_id,
+                                        )
                     except (ValueError, OSError) as exc:
                         st.error(f"无法读取已保存评测：{exc}")
                     if not run_execution_managed:
-                        show_final_acceptance(run)
+                        show_final_acceptance(run, focus=has_selected_acceptance)
 
 st.download_button(
     "下载当前分析与预览记录",

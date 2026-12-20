@@ -271,6 +271,8 @@ def _verified_export(target: Path, plan: dict, *, verify_content: bool = True) -
             and evidence.get("training_protocol") != plan["source_identity"]["training_protocol"]
         )
         or (verify_content and evidence.get("source_identity") != plan.get("source_identity"))
+        or not isinstance(evidence.get("trial_export", False), bool)
+        or evidence.get("trial_export", False) != bool(plan.get("trial_export", False))
     ):
         raise ValueError("导出证据不属于本次训练或来源内容已变化。")
     if not isinstance(evidence.get("output_files"), dict) or (
@@ -296,6 +298,7 @@ def plan_model_export(
     export_format: str = "hf",
     llama_cpp_dir: str | Path | None = None,
     quantization: str = "q4_k_m",
+    trial_export: bool = False,
     _verify_content: bool = False,
 ) -> dict:
     """Read-only export preflight; directory shape alone never proves provenance."""
@@ -313,6 +316,7 @@ def plan_model_export(
         "verification": "full" if _verify_content else "pending",
         "export_format": export_format,
         "quantization": quantization if export_format == "gguf" else None,
+        "trial_export": bool(trial_export),
         "llama_cpp_dir": str(Path(llama_cpp_dir).expanduser().resolve()) if llama_cpp_dir else None,
         # Snapshot only the fields needed to revalidate. No mutable caller references.
         "run_record": deepcopy(run_record),
@@ -398,6 +402,7 @@ def export_model(plan: dict) -> dict:
         "export_format": plan.get("export_format", "hf"),
         "quantization": plan.get("quantization") or "q4_k_m",
         "llama_cpp_dir": plan.get("llama_cpp_dir"),
+        "trial_export": bool(plan.get("trial_export", False)),
     }
     fresh = plan_model_export(
         plan["run_record"], plan["output_dir"], **options, _verify_content=True
@@ -410,6 +415,7 @@ def export_model(plan: dict) -> dict:
         "source_inventory",
         "export_format",
         "quantization",
+        "trial_export",
         "llama_cpp_dir",
         "toolchain_inventory",
     )
@@ -501,6 +507,8 @@ def export_model(plan: dict) -> dict:
         }
         if "training_protocol" in fresh["source_identity"]:
             evidence["training_protocol"] = fresh["source_identity"]["training_protocol"]
+        if fresh.get("trial_export"):
+            evidence["trial_export"] = True
         if conversion is not None:
             evidence.update(
                 conversion=conversion,
@@ -528,6 +536,8 @@ def _completed_result(plan: dict, status: str) -> dict:
         "run_id": plan["run_id"],
         "output_dir": plan["output_dir"],
     }
+    if plan.get("trial_export"):
+        result["trial_export"] = True
     if plan["export_format"] == "gguf":
         result.update(
             export_format="gguf",

@@ -845,12 +845,13 @@ class BusinessEvaluationService:
             raise ValueError("请先确认当前全量资料并生成有效的数据版本。")
         recipe = session.analysis.recipe
         scoring_recipe, scoring_identity = confirmed_scoring_identity(protocol, session)
+        default = default_evaluation_protocol(session)
         if protocol.scorer == "classification_exact" and (
-            recipe.output_format != "text"
-            or len(recipe.targets) != 1
-            or recipe.targets[0].value_kind != "categorical"
+            default is None or default.scorer != "classification_exact"
         ):
-            raise ValueError("分类精确评分仅用于已确认的单字段类别任务；开放任务需要业务评分规则。")
+            raise ValueError(
+                "分类精确评分仅用于已确认的单字段类别或短值抽取任务；开放任务需要业务评分规则。"
+            )
         if protocol.scorer == "json_fields_exact" and (
             recipe.output_format != "json"
             or not set(protocol.fields) <= {target.label for target in recipe.targets}

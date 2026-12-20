@@ -284,3 +284,46 @@ def test_acceptance_show_prints_gate_arithmetic_to_stderr_and_keeps_stdout_json(
     assert "按 90% 通过率门槛" not in shown.out
     assert "容错为 0 道" not in shown.out
     assert calls == []
+
+
+def test_prepare_accepts_optional_minimum_groups_and_omits_it_by_default(acceptance_cli, capsys):
+    invoke, session, record, calls = acceptance_cli
+    assert (
+        invoke(
+            "acceptance-prepare",
+            session.session_id,
+            "run-fixture",
+            "--revision",
+            session.revision,
+            "--business-standard",
+            "分类必须严格正确",
+            "--minimum-score",
+            0.9,
+            "--minimum-cases",
+            20,
+            "--minimum-groups",
+            3,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert calls[-1][4]["minimum_groups"] == 3
+    assert calls[-1][4]["minimum_cases"] == 20
+    assert (
+        invoke(
+            "acceptance-prepare",
+            session.session_id,
+            "run-fixture",
+            "--revision",
+            session.revision,
+            "--business-standard",
+            "分类必须严格正确",
+            "--minimum-score",
+            0.9,
+            "--minimum-cases",
+            20,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert "minimum_groups" not in calls[-1][4]

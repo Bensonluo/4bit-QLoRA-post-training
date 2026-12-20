@@ -7,6 +7,8 @@ from typing import Any
 import pandas as pd
 import streamlit as st
 
+from src.workbench.comparison_evidence import assess_report_models
+
 FILTERS = ("全部题目", "输出或 token 不同", "输出或 token 无法比较", "至少一侧未通过", "存在截断")
 
 
@@ -126,6 +128,7 @@ def render_case_comparison(data: dict, *, key_prefix: str) -> None:
     )
     visible = list(references)
     displayed = models
+    outcome_context = None
     if mode == "两模型对照":
         columns = st.columns(2)
         left = columns[0].selectbox(
@@ -152,6 +155,12 @@ def render_case_comparison(data: dict, *, key_prefix: str) -> None:
             f"{different} 题确认不同，{unknown} 题缺少输出或 token 证据、无法完整比较。"
             "这里比较实际输出，业务匹配仍以期望答案为准。"
         )
+        from ui.components.comparison_outcomes import render_eligibility
+
+        eligibility = assess_report_models(data["report"])
+        render_eligibility(eligibility)
+        if eligibility.allowed:
+            outcome_context = (models[left], models[right], eligibility)
         criterion = st.selectbox("筛选当前模型对", FILTERS, key=f"{key_prefix}-filter")
         visible = pair_indices(models, left, right, criterion)
 
@@ -210,3 +219,14 @@ def render_case_comparison(data: dict, *, key_prefix: str) -> None:
     st.caption("期望答案")
     st.code(reference["expected"], language=None, wrap_lines=True)
     _raw_outputs(displayed, selected)
+    if outcome_context is not None:
+        from ui.components.comparison_outcomes import render_outcome_comparison
+
+        left_model, right_model, eligibility = outcome_context
+        render_outcome_comparison(
+            left_model,
+            right_model,
+            eligibility=eligibility,
+            key_prefix=key_prefix,
+            show_eligibility=False,
+        )

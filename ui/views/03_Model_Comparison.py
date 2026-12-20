@@ -10,7 +10,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 import pandas as pd
 import streamlit as st
 
-from ui.components.archive_navigation import archive_link, render_archive_source
+from ui.components.archive_navigation import (
+    TASK_SOURCE,
+    EvidenceSource,
+    archive_link,
+    render_archive_source,
+)
 from ui.components.domain_adapters import (
     UnreadableEvalData,
     difficulty_label,
@@ -25,14 +30,45 @@ from ui.components.format import finite_number
 from ui.components.format import fmt_num as _fmt_num
 from ui.components.format import fmt_pct as _fmt_pct
 from ui.components.shell import display_navigation
-from ui.config import DOMAINS_DIR
+from ui.components.task_evidence import (
+    apply_task_handoff_source,
+    has_task_handoff,
+    render_task_evidence,
+)
+from ui.config import DOMAINS_DIR, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY
 
 st.set_page_config(page_title="模型对照", page_icon="⚖️", layout="wide")
 st.title("⚖️ 模型对照")
 st.caption("选择两条评测记录，先看指标差值，再检查分组与错误样本。")
 
-if render_archive_source(key="comparison-history", local_label="本地模型对照"):
+apply_task_handoff_source(
+    key="comparison-history",
+    query_params=st.query_params,
+    session_state=st.session_state,
+    task_label=TASK_SOURCE,
+)
+_source_choice = render_archive_source(
+    key="comparison-history",
+    local_label="本地模型对照",
+    task_label=TASK_SOURCE,
+    default_task=has_task_handoff(st.query_params, st.session_state),
+)
+_source = (
+    _source_choice.name
+    if isinstance(_source_choice, EvidenceSource)
+    else ("public" if _source_choice else "local")
+)
+if _source == "public":
+    st.stop()
+if _source == "task":
+    render_task_evidence(
+        "comparison",
+        key="task-comparison",
+        project_root=PROJECT_ROOT,
+        query_params=st.query_params,
+        session_state=st.session_state,
+    )
     st.stop()
 
 # ── Domain Selector ─────────────────────────────────────────────

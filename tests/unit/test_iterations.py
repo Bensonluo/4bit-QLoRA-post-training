@@ -291,3 +291,52 @@ def test_changed_data_must_be_confirmed_after_iteration_confirmation(environment
     with pytest.raises(ValueError, match="本轮改进后"):
         service.prepare(record["iteration_id"], session)
     assert service.get(record["iteration_id"])["status"] == "confirmed"
+
+
+def test_direct_first_comparison_decision_is_persistent_and_task_bound(tmp_path):
+    from dataclasses import asdict
+
+    from src.workbench.intake_service import IntakeService
+    from src.workbench.iterations import IterationService
+    from src.workbench.sources import content_digest
+    from tests.unit.test_task_evidence import _compare, _materialize, _model_dir, _write_run
+
+    root = tmp_path
+    wb = root / "outputs/workbench"
+    intake = IntakeService(wb / "intake")
+    base = _model_dir(root / "base")
+    session = _materialize(intake, root, 10)
+    other = _materialize(intake, root, 30)
+    adapter = _write_run(root, session, base)
+    foreign_adapter = _write_run(root, other, base)
+    report = _compare(wb / "evaluations", session, base, adapter)
+    foreign = _compare(wb / "evaluations", other, base, foreign_adapter)
+    run_id = adapter.parent.name
+    service = IterationService(wb / "iterations", wb / "training", wb / "evaluations")
+    assert service.list_development_decisions_tolerant(session.session_id) == ([], 0)
+    with pytest.raises(ValueError, match="身份不一致"):
+        service.record_development_decision(session, run_id, foreign.evaluation_id, "adopt", "错误")
+    saved = service.record_development_decision(
+        session, run_id, report.evaluation_id, "adopt", "合成开发题已核对。"
+    )
+    assert saved["kind"] == "direct_development_decision"
+    assert saved["evaluation_report_digest"] == content_digest(asdict(report))
+    assert not service.list_iterations(session.session_id)
+    assert (
+        service.record_development_decision(
+            session, run_id, report.evaluation_id, "adopt", "合成开发题已核对。"
+        )
+        == saved
+    )
+    with pytest.raises(ValueError, match="已更新"):
+        service.record_development_decision(
+            session, run_id, report.evaluation_id, "stop", "重新考虑"
+        )
+    updated = service.record_development_decision(
+        session, run_id, report.evaluation_id, "stop", "重新考虑", expected_id=saved["decision_id"]
+    )
+    reader = IterationService(
+        wb / "iterations", wb / "training", wb / "evaluations", read_only=True
+    )
+    assert reader.list_development_decisions_tolerant(session.session_id) == ([updated, saved], 0)
+    assert reader.list_development_decisions_tolerant(other.session_id) == ([], 0)

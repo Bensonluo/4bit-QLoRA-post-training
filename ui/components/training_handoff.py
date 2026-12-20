@@ -39,7 +39,7 @@ def corrections_base(loaded_adapter: str | None, loaded_base: str | None) -> str
 # 少于这么多行时,交接说明里另加一句提醒(数值是经验线,不是算出来的)
 FEW_ROWS = 20
 
-_FRESH_RUN_NOTE = "注意：训练页会从底座模型新训一个 LoRA，不是在当前这个模型上接着练。"
+_FRESH_RUN_NOTE = "注意：训练页会从底座模型新训一个 LoRA，不是在当前这个模型上接着练；这些是旧的独立补充数据，未验证任务归属。"
 
 
 def corrections_handoff_note(rows: int) -> str:

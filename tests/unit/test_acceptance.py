@@ -464,3 +464,30 @@ def test_prepare_snapshots_only_the_four_task_spec_elements(task, model_paths, t
         session, model_paths[1], EvaluationProtocol("classification_exact"), criteria()
     )
     assert plain["task_spec"] == {}
+
+
+def test_short_unique_extraction_uses_same_exact_rule_for_final_acceptance(model_paths, tmp_path):
+    from src.workbench.business_evaluation import default_evaluation_protocol
+    from src.workbench.intake_service import IntakeService
+    from tests.unit.test_data_materialize import _analysis
+
+    def rows(start):
+        return (
+            "customer,order,text,label\n"
+            + "".join(f"c{i},o{i},text ID-{i},ID-{i}\n" for i in range(start, start + 12))
+        ).encode()
+
+    intake = IntakeService(tmp_path / "intake")
+    session = intake.create("抽取编号", "sample.csv", rows(0))
+    analysis = _analysis(["customer", "order"])
+    analysis.recipe.targets[0].value_kind = "unspecified"
+    session = intake.apply_analysis(session, analysis)
+    session = intake.confirm(session.session_id, session.revision)
+    session = intake.validate_full_data(session.session_id, session.revision, "full.csv", rows(12))
+    session = intake.confirm_full_data(session.session_id, session.revision)
+    session = intake.materialize_dataset(session.session_id, session.revision)
+    protocol = default_evaluation_protocol(session)
+    assert protocol.scorer == "classification_exact"
+    service = AcceptanceService(tmp_path / "acceptance", tmp_path / "eval")
+    record = service.prepare(session, model_paths[0], protocol, criteria())
+    assert record["protocol"]["scorer"] == "classification_exact"

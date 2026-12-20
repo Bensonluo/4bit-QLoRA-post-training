@@ -153,6 +153,43 @@ def training_tokenizer(path: str | Path):
     return tokenizer
 
 
+def verify_comparison_parent(
+    session: IntakeSession,
+    candidate: dict,
+    parent: dict,
+    *,
+    training_root: str | Path,
+) -> None:
+    """A previous round must be from this task and preserve the same held-out cases."""
+    from src.workbench.evaluation_suites import verify_training_membership
+
+    if (
+        parent.get("status") != "succeeded"
+        or parent.get("session_id") != session.session_id
+        or parent.get("run_id") == candidate.get("run_id")
+        or not isinstance(parent.get("run_id"), str)
+        or not re.fullmatch(r"wb-[0-9a-f]{32}", parent["run_id"])
+    ):
+        raise ValueError("请选择当前任务中另一轮已经成功完成的训练作为父轮。")
+    dataset = session.dataset
+    reference = dataset.evaluation_suite if dataset else None
+    if not reference:
+        raise ValueError("跨轮次比较需先将本轮数据绑定固定题集。")
+    try:
+        snapshot = IntakeSession.model_validate_json(
+            (Path(training_root) / parent["run_id"] / "session.json").read_text(encoding="utf-8")
+        )
+        if (
+            snapshot.session_id != session.session_id
+            or snapshot.dataset is None
+            or snapshot.dataset.version != parent.get("dataset_version")
+        ):
+            raise ValueError("父轮任务快照身份不匹配。")
+        verify_training_membership(reference, snapshot)
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValueError(f"父轮固定开发与测试题隔离无法核验：{exc}") from exc
+
+
 def validate_training_handoff(
     record: dict, run_id: str, directory: Path, *, launch_config: dict | None = None
 ) -> None:
