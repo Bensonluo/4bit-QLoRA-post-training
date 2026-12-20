@@ -17,7 +17,7 @@
     "full_confirmed_revision": 5,
     "max_length": 512,
     "tokenizer": {
-      "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "is_fast": true,
       "pad_token_id": 151643,
       "eos_token_id": 151645,

@@ -341,7 +341,7 @@
     "goal": "根据客户首次原话预测售后类别，类别封闭为硬件或物流。上线只有客户原话；绝不能输入内部处理记录。",
     "hypothesis": "后续导出可能给人工类别附加首尾空白，需在接入时规范化，避免当作新类别；此假设不声称解释首轮模型复读。",
     "iteration_id": "it-4a963ca790834bf8acaf5654799191cc",
-    "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+    "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
     "new_run_id": null,
     "options": {
       "lora_options": {

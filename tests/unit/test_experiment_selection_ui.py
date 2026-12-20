@@ -194,9 +194,7 @@ def test_display_only_cannot_delete_selected_local_record(browser, monkeypatch, 
     monkeypatch.setattr(archive_navigation, "render_archive_source", lambda **kwargs: False)
     page.run()
     widget(page.selectbox, "选择一个运行").set_value(RUN_B).run()
-    button = widget(page.button, "确认删除")
-    assert button.disabled
-    button.click().run()
+    assert not any(button.label == "确认删除" for button in page.button)
     assert not page.exception
     assert calls["deleted"] == []
 

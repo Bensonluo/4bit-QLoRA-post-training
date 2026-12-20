@@ -54,7 +54,7 @@
     "repository": "https://github.com/ggml-org/llama.cpp",
     "llama_cpp_dir": "/private/tmp/tunesmith-gguf-prepared-r145",
     "quantizer": "/private/tmp/tunesmith-gguf-prepared-r145/build/bin/llama-quantize",
-    "python_executable": "/Users/luopeng/Documents/GitHub/TuneSmith/venv/bin/python",
+    "python_executable": "/<user-home>/Documents/GitHub/TuneSmith/venv/bin/python",
     "reused_checkout": false,
     "check_only": false,
     "train_export_args": [

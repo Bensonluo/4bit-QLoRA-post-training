@@ -98,3 +98,66 @@ def test_display_home_leaves_active_sqlite_wal_untouched_and_reports_unknown(mon
         assert snapshot(root) == before
     finally:
         writer.close()
+
+
+def test_public_display_sqlite_home_reads_real_mlflow_without_writes(monkeypatch, tmp_path):
+    import math
+
+    from mlflow.tracking import MlflowClient
+
+    from ui.public_display_tracking import fetch_experiments, fetch_metric_history, fetch_runs
+
+    root = tmp_path / "workspace"
+    database = root / "outputs/display/mlflow.db"
+    database.parent.mkdir(parents=True)
+    uri = f"sqlite:///{database}"
+    client = MlflowClient(tracking_uri=uri)
+    experiment = client.create_experiment("Repository validation")
+    run = client.create_run(
+        experiment, tags={"mlflow.runName": "公开验证", "evidence.source": "fixture"}
+    )
+    client.log_metric(run.info.run_id, "train_loss", 0.5, step=1)
+    client.log_metric(run.info.run_id, "train_loss", 0.25, step=2)
+    client.log_metric(run.info.run_id, "missing_metric", float("nan"), step=2)
+    client.set_terminated(run.info.run_id, "FINISHED")
+    before = snapshot(root)
+    configure(monkeypatch, root, uri)
+    page = AppTest.from_file(str(ROOT / "ui/app.py"), default_timeout=45).run()
+    assert not page.exception
+    table = next(item.value for item in page.dataframe if "运行 ID" in item.value.columns)
+    assert table.iloc[0]["记录"] == "公开验证"
+    assert table.iloc[0]["来源"] == "公开历史验证"
+    assert table.iloc[0]["训练损失"] == "0.25"
+    assert (str(experiment), "Repository validation") in fetch_experiments(database)
+    assert fetch_runs(database).iloc[0]["run_id"] == run.info.run_id
+    assert fetch_metric_history(database, run.info.run_id, "train_loss") == [(1, 0.5), (2, 0.25)]
+    assert math.isnan(fetch_runs(database).iloc[0]["metrics.missing_metric"])
+    assert math.isnan(fetch_metric_history(database, run.info.run_id, "missing_metric")[0][1])
+    experiments_page = AppTest.from_file(
+        str(ROOT / "ui/views/01_Experiments.py"), default_timeout=45
+    ).run()
+    experiments_page.segmented_control(key="experiments-history-source").set_value("本地实验").run()
+    assert not experiments_page.exception
+    assert any("公开验证" in str(item.value) for item in experiments_page.dataframe)
+    assert snapshot(root) == before
+
+
+def test_public_display_sqlite_rejects_wal_without_writes(monkeypatch, tmp_path):
+    import sqlite3
+
+    root = tmp_path / "workspace"
+    database = root / "outputs/display/mlflow.db"
+    database.parent.mkdir(parents=True)
+    writer = sqlite3.connect(database)
+    try:
+        writer.execute("PRAGMA journal_mode=WAL")
+        writer.execute("CREATE TABLE experiments (name TEXT)")
+        writer.commit()
+        before = snapshot(root)
+        configure(monkeypatch, root, f"sqlite:///{database}")
+        page = AppTest.from_file(str(ROOT / "ui/app.py"), default_timeout=45).run()
+        assert not page.exception
+        assert any("实验记录暂不可读" in item.value for item in page.warning)
+        assert snapshot(root) == before
+    finally:
+        writer.close()

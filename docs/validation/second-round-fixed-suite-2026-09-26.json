@@ -89,7 +89,7 @@
     "goal": "根据客户首次原话预测售后类别，类别封闭为硬件或物流。上线只有客户原话；绝不能输入内部处理记录。",
     "hypothesis": "首轮仅10条训练记录且类别输出错误；增加独立硬件故障和物流描述及严格类别答案，可能改善任务学习。",
     "iteration_id": "it-bf75b78ba60643a6af3b6a0e60c11caa",
-    "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+    "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
     "new_run_id": "wb-6ceaae37d516434bbb05b54959118fa9",
     "options": {
       "lora_options": {
@@ -315,7 +315,7 @@
           "load_in_8bit": false,
           "max_length": 256,
           "merge_dtype": "bfloat16",
-          "name": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "quantization_bits": null,
           "torch_dtype": "bfloat16",
           "trust_remote_code": false,
@@ -446,7 +446,7 @@
           "tokenizer_config.json": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
           "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
         },
-        "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "weight_identity_note": "基础模型权重、配置及 tokenizer 文件均记录实际内容 SHA256。",
         "weights": [
           {
@@ -461,7 +461,7 @@
           }
         ]
       },
-      "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "output_dir": "/private/tmp/tunesmith-live-adapter-training-20260926/wb-6ceaae37d516434bbb05b54959118fa9/model",
       "preflight": {
         "dataset_name": "intake-70695b9552884220baaef6fd9dae0883",
@@ -962,7 +962,7 @@
           "eos_token_id": 151645,
           "is_fast": true,
           "model_max_length": 131072,
-          "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "pad_token_id": 151643,
           "padding_side": "right",
           "truncation_side": "right"
@@ -983,7 +983,7 @@
     "session_id": "70695b9552884220baaef6fd9dae0883",
     "session_revision": 9,
     "dataset_version": "2d16773cde6250e1fafce6c4344159157e2c7ccadae95db2bf34da7926ca0271",
-    "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+    "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
     "output_dir": "/private/tmp/tunesmith-live-adapter-training-20260926/wb-6ceaae37d516434bbb05b54959118fa9/model",
     "status": "succeeded",
     "issues": [
@@ -997,7 +997,7 @@
     ],
     "config": {
       "model": {
-        "name": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "name": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "quantization_bits": null,
         "load_in_8bit": false,
         "trust_remote_code": false,
@@ -1102,7 +1102,7 @@
       "full_confirmed_revision": 7,
       "max_length": 256,
       "tokenizer": {
-        "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "is_fast": true,
         "pad_token_id": 151643,
         "eos_token_id": 151645,
@@ -1625,7 +1625,7 @@
     "failure": null,
     "created_at": "2026-09-26T14:59:03.513204+00:00",
     "model_identity": {
-      "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "config_and_tokenizer_hashes": {
         "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
         "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -1759,13 +1759,13 @@
         "label": "base",
         "requested_model": {
           "label": "base",
-          "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "adapter_path": null,
           "revision": null
         },
         "identity": {
           "base": {
-            "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "files": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -1826,13 +1826,13 @@
         "label": "parent",
         "requested_model": {
           "label": "parent",
-          "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "adapter_path": "/private/tmp/tunesmith-live-adapter-training-20260926/wb-9b175cec8b6a4fb3903860b38d81d2f7/model",
           "revision": null
         },
         "identity": {
           "base": {
-            "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "files": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -1904,13 +1904,13 @@
         "label": "second_sft",
         "requested_model": {
           "label": "second_sft",
-          "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "adapter_path": "/private/tmp/tunesmith-live-adapter-training-20260926/wb-6ceaae37d516434bbb05b54959118fa9/model",
           "revision": null
         },
         "identity": {
           "base": {
-            "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "files": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",

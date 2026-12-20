@@ -2,14 +2,14 @@
 
 # TuneSmith 🔨
 
-**An enterprise-oriented fine-tuning workbench that turns business goals and raw data into validated training sets, controlled training runs, comparable model evidence, and acceptance decisions.**
+**A local workbench for deciding whether to fine-tune, comparing model changes, and handing off a specific model with its evidence.**
 
-Designed for small business teams and individual practitioners: BYOK analysis, semantic safety checks, sandboxed data adapters, frozen evaluation suites, and model lineage carry the workflow from intake through a second improvement round and final acceptance. [Product goals](docs/plans/north-star.md) · [Agent setup](docs/agent-setup.md) · [Validation records](docs/validation/)
+Designed for small teams and individual practitioners: confirm what inputs are available, compare the current process on fixed development cases, and record whether to keep it, run a small training trial, or collect more evidence. When training is worthwhile, review regressions, independently test the chosen model, and carry verified corrections into a new data version. Optional BYOK analysis and local training support the workflow. [Product goals](docs/plans/north-star.md) · [Agent setup](docs/agent-setup.md) · [Validation records](docs/validation/)
 
 * formerly "4-bit QLoRA Post-Training Framework"
 
 [![Live Dashboard](https://img.shields.io/badge/LIVE-DASHBOARD-brightgreen?style=for-the-badge&logo=vercel)](https://benluo.art/qlora-dashboard/)
-[![GitHub stars](https://img.shields.io/github/stars/Bensonluo/4bit-QLoRA-post-training?style=for-the-badge)](https://github.com/Bensonluo/4bit-QLoRA-post-training/stargazers)
+[![GitHub stars](https://img.shields.io/github/stars/Bensonluo/TuneSmith?style=for-the-badge)](https://github.com/Bensonluo/TuneSmith/stargazers)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge)](LICENSE)
 
 [![Python](https://img.shields.io/badge/Python-3.10+-blue?logo=python&logoColor=white)](https://www.python.org/)
@@ -30,7 +30,7 @@ Designed for small business teams and individual practitioners: BYOK analysis, s
 
 - [Why This Project](#-why-this-project)
 - [Key Highlights](#-key-highlights)
-- [Goal & Data Workflow (Agent-Assisted)](#-goal--data-workflow-agent-assisted)
+- [Goal & Data Workflow](#-goal--data-workflow)
 - [Supported Models & Hardware](#-supported-models--hardware)
 - [Quick Start](#-quick-start)
 - [Data Wizard (Guided Data Preparation)](#-data-wizard-guided-data-preparation)
@@ -45,7 +45,7 @@ Designed for small business teams and individual practitioners: BYOK analysis, s
 
 ## 💡 Why This Project
 
-Enterprise fine-tuning starts before model training: a spreadsheet must become valid supervision, business meaning needs confirmation, and an apparent score improvement must survive a comparable evaluation. TuneSmith makes these decisions part of one workflow, with page and CLI entry points.
+A business team needs to know whether a new model improves on its existing process, whether its inputs are available at decision time, and which errors still need human review. TuneSmith connects those decisions with data preparation, local training, model evaluation and evidence for handoff.
 
 The primary users are small business teams and individual practitioners with limited algorithm-engineering capacity. Agent-assisted diagnosis and real row previews support their decisions; local training, experiment tracking and model management support execution.
 
@@ -57,32 +57,35 @@ The primary users are small business teams and individual practitioners with lim
 | Semantic safety | Contrast pairing, blind label verification, learnability probe, scenario regression matrix | Catch incorrect supervision before spending training resources |
 | Controlled preparation | Docker/Seatbelt-isolated adapters, grouped partitions, tokenizer preflight | Bound generated-code execution and detect leakage/truncated answers |
 | Training and lineage | CUDA/MPS/CPU, SFT/DPO/GRPO/domain adaptation, FSDP/DeepSpeed/DDP, MLflow Registry | Connect training configuration, artifacts and model versions |
-| Comparable iteration | Frozen dev/test suites, base/parent/round comparison, bad-case evidence, final acceptance | Record why to adopt, iterate, stop or request more evidence |
+| Existing-process decision | Import current-process predictions on fixed development cases; compare errors and workload cost | Decide whether to keep the current process, try training or collect evidence |
+| Comparable iteration | Frozen dev/test suites, base/parent/round comparison, regressions and human-reviewed corrections | Record why to adopt, iterate, stop or request more evidence |
+| Acceptance and handoff | Group-aware final acceptance, HF/GGUF export and GGUF same-case artifact recheck | Keep the candidate decision, final result and exported artifact evidence distinct |
 
 The goal-and-data loop currently connects local SFT/LoRA training; DPO/GRPO are available in the platform foundation and their integration into this same workflow remains on the roadmap. The hosted instance uses the same frontend in read-only display mode; run locally to execute the full Goal & Data workflow.
 
 ---
 
-## 🎯 Goal & Data Workflow (Agent-Assisted)
+<a id="-goal--data-workflow-agent-assisted"></a>
+## 🎯 Goal & Data Workflow
 
-The primary entry point. Describe a business goal in plain language, upload sample data (CSV / Excel / JSONL), and a BYOK analysis agent — GLM Coding Plan, GLM API, a local service, or any OpenAI-compatible endpoint — does the professional work between "I have some data" and "this is a valid training set":
+Describe a business goal and upload sample data (CSV / Excel / JSONL). Start with keyless basic analysis, or optionally configure a BYOK analysis agent using GLM Coding Plan, GLM API, a local service or an OpenAI-compatible endpoint. Review the actual input and answer previews and confirm the information available at the prediction moment:
 
 ```text
-goal + samples ─▶ joint diagnosis & clarifying questions ─▶ data recipe + real before/after previews
-  ─▶ user proves meaning (contrast pairing + blind labeling) ─▶ full-data validation ─▶ grouped train/val/test partitions (content-hash versioned)
-  ─▶ tokenizer preflight (real truncation & answer-loss stats) ─▶ agent-recommended training plan
-  ─▶ local training (one authorized OOM recovery) ─▶ baseline vs fine-tuned on the same frozen dev set
-  ─▶ bad-case evidence ─▶ next-round hypothesis ─▶ second round under a frozen eval suite
-  ─▶ base / parent / round 3-model comparison ─▶ adopt / iterate / stop ─▶ final acceptance on held-out test
+goal + samples → confirm available inputs → keyless or Agent-assisted analysis → verify supervision
+  → grouped train/dev/test partitions → compare the current process on fixed development cases
+  → record a decision: keep the current process / run a small trial / collect evidence
+  → if training: tokenizer preflight → local training → inspect changes and regressions
+  → record a development decision → independent final acceptance → model and evidence handoff
+  → try the model → review human corrections → new data version with fixed cases preserved
 ```
 
-The whole loop lives on one page (**目标与数据**, `ui/views/07_Data_Intake.py`) or the equivalent CLI (`python scripts/data_intake.py create / analyze / materialize / plan-recommend / train-start / eval-compare / iteration-* / acceptance-*`).
+Use **任务总览** to resume, **目标与数据** for the task and its decisions, **评测证据** and **模型对照** for saved reports, and **模型试用** to try the trained model and propose corrections. The core task services also have CLI entry points in `scripts/data_intake.py`.
 
 **Design properties:**
 
 | Property | What it means |
 |---|---|
-| Semantic safety layer (task-agnostic) | 盲标核验 hides existing answers and asks you to label samples yourself; 对比核验 makes you pair answers to the right inputs instead of nodding through a preview; a learnability probe estimates whether the data can learn the task before GPU-hours are spent — these checks block training when they fail, because misjudged business meaning silently poisons everything downstream |
+| Semantic safety layer (task-agnostic) | 盲标核验 hides existing answers and asks you to label samples yourself; 对比核验 makes you pair answers to the right inputs instead of nodding through a preview; a learnability probe supplies optional evidence about the task before training. Contrast and blind-label verification enforce their respective confirmation gates; the probe informs the user’s judgment |
 | Scenario matrix regression | A growing matrix of input scenarios (GBK encodings, wide tables, mixed types, punctuation variants, …) runs as honest regression — each scenario records expected-vs-actual so coverage claims stay checkable |
 | Business confirmation, not code review | Users validate meaning through real transformation previews (raw row → model input → answer); agent-drafted long-tail adapter code is verified against business cases **and counterexamples** before use, never executed unreviewed on real data |
 | Real isolation for long-tail code | Adapter / custom-scoring code runs only inside Docker (`--network=none`, read-only, `--cap-drop=ALL`, non-root, pids/memory limits) or macOS Seatbelt (deny-by-default profile); no host fallback — an unavailable backend returns `unavailable`, not a silent bypass |
@@ -91,7 +94,7 @@ The whole loop lives on one page (**目标与数据**, `ui/views/07_Data_Intake.
 | One authorized OOM recovery | A single technical retry (smaller micro-batch + more grad accumulation, or gradient checkpointing) is tied to the same business round and recorded as such — no silent re-runs passed off as evidence |
 | Honest evidence | Generation failures and truncations stay in the denominator; open-ended tasks stay "pending business review" instead of getting a fake accuracy; a round can conclude `insufficient_evidence` |
 
-**Status (2026-09):** the full loop — including a second improvement round, three-model comparison, and a separate final-acceptance workflow — is implemented and verified end-to-end on local hardware with fictional data (real Qwen3 training on Apple Silicon, real GLM analysis; evidence in [`docs/validation/`](docs/validation/)). Real customer tasks and demonstrated business benefit are the open milestone.
+**Status (2026-12-20):** all 20 planned engineering tickets passed independent review. The offline non-slow regression recorded 4,530 passed and 3 skipped. Local synthetic checks included actual LoRA training, an independent acceptance result of insufficient evidence, reviewed correction revisions, and a GGUF runtime check whose output was truncated. Earlier Qwen3 and GLM records remain in [`docs/validation/`](docs/validation/). Real-user pilot results and business benefit remain unverified. [Acceptance details](docs/plans/acceptance.md#independent-final-review).
 
 📖 [North star & product goals](docs/plans/north-star.md) · [Agent setup (BYOK)](docs/agent-setup.md) · [Long-tail adapters & sandbox](docs/agent-adapters.md) · [Business evaluation & bad-case evidence](docs/business-evaluation.md)
 
@@ -125,8 +128,8 @@ The whole loop lives on one page (**目标与数据**, `ui/views/07_Data_Intake.
 ### Option 1: Dashboard (recommended)
 
 ```bash
-git clone https://github.com/Bensonluo/4bit-QLoRA-post-training.git
-cd 4bit-QLoRA-post-training
+git clone https://github.com/Bensonluo/TuneSmith.git
+cd TuneSmith
 
 python -m venv venv && source venv/bin/activate
 pip install -e ".[ui]"        # Installs MLflow + Streamlit + Plotly
@@ -137,9 +140,10 @@ python scripts/launch_dashboard.py
 
 Open http://localhost:8501. The dashboard lands on **任务总览**, which lists your
 tasks with their next action and recorded evidence; start a new task there or
-open **目标与数据** directly. Configure the analysis Agent, describe the business
-goal, and upload sample data. Review the Agent's questions and actual transformed
-examples, then provide full data and confirm the training partitions. The same
+open **目标与数据** directly. Describe the business goal and upload sample data.
+Use keyless basic analysis or configure the optional Agent, then review the
+available inputs and transformed examples. Provide full data and confirm the
+training partitions, compare the existing process, and record a first decision. The same
 page supports local model training, baseline/adapter comparison, correction
 review and evidence-based next-step advice. Returning later, reopen **任务总览** to
 continue the same task or review a new correction batch on **目标与数据**; use
@@ -363,11 +367,11 @@ Ten pages cover the workflow from a business goal through trying the result. The
 | Page | What you do there |
 |------|-------------------|
 | 🗂️ **任务总览 (Task overview)** | Landing page — your tasks with their next action and recorded evidence; open a task to continue where it stopped |
-| 🎯 **目标与数据 (Goal & Data)** | Start here — the agent-assisted workflow above: describe the goal, upload samples, review the Agent's diagnosis and real transformation previews, confirm full data and partitions, launch training, compare baseline vs fine-tuned, read bad-case evidence, drive the next round and final acceptance; every step also available via `scripts/data_intake.py` |
+| 🎯 **目标与数据 (Goal & Data)** | Analyze samples without a key or with the optional Agent, compare the current process, record decisions, train and evaluate candidates, review corrections, and inspect acceptance and handoff evidence |
 | 🧪 **训练实验室 (Training Lab)** | Pick preset (⚡ Quick / 🔥 Standard / 🚀 Full) → configure hyperparams → launch → watch live loss curves; dataset pre-filled automatically when sent from Data Wizard; submit-time **dataset preflight** blocks nonexistent paths / wrong formats (with a fix suggestion) before a single GPU-minute is wasted; a 🔍 **preview station** inspects any local dataset on demand (format + record count + first 3 samples) — no submit needed; finished runs show a 🧭 **next-steps panel** with a **one-click merge** button (adapter → standalone model in `outputs/merged/`, idempotent — already-merged runs show a ✅ and link straight to 模型试用) plus evaluate/register commands instead of a dead-end ✅ |
 | 📈 **实验记录 (Experiments)** | Browse all MLflow runs, filter by status/model, compare params, view metric diffs |
-| 🎯 **评测证据 (Evaluation)** | Domain-specific charts: accuracy by difficulty, entity type breakdown, calibration curves |
-| ⚖️ **模型对照 (Model Comparison)** | Side-by-side metric deltas, auto-generated executive summary, cost estimation |
+| 🎯 **评测证据 (Evaluation)** | Reopen task-bound development reports or browse domain-specific charts, scores and historical evidence |
+| ⚖️ **模型对照 (Model Comparison)** | Inspect compatible task reports, paired regressions and corrections, alongside domain comparisons and cost estimates |
 | 🗃️ **模型与版本 (Model Registry)** | Registered versions with lineage, champion/challenger aliases, legacy stage transitions |
 | 🧙 **数据向导 (Data Wizard)** | Upload CSV/Excel/JSONL → confirm column mapping → one-click training-set generation with 7 quality checks (see above) → **send to Training Lab without touching a terminal** |
 | 💬 **模型试用 (Chat)** | Talk to any training artifact — pick an adapter from `outputs/` (base model auto-read from `adapter_config.json`) or a merged model / any base, load it in-process (adapter merged on the fly), and chat with **token-by-token streaming**; system prompt, temperature, thinking-mode controls included |
@@ -557,20 +561,21 @@ If this project helped you fine-tune on budget hardware, please ⭐ star the rep
 
 - 💼 **Portfolio**: [benluo.art](https://benluo.art)
 - 🐙 **GitHub**: [@Bensonluo](https://github.com/Bensonluo)
-- 💬 **Issues**: [GitHub Issues](https://github.com/Bensonluo/4bit-QLoRA-post-training/issues)
+- 💬 **Issues**: [GitHub Issues](https://github.com/Bensonluo/TuneSmith/issues)
 
 ---
 
 ## 🇨🇳 中文说明
 
-**面向企业业务团队与个人使用者的微调工作台** — 从业务目标和样例数据出发:分析 Agent(自带模型服务,支持智谱 GLM / 本地模型 / OpenAI 兼容端点)联合分析目标与数据、产出可执行的数据处理方案与真实转换预览;再经对比核验与盲标核验确认监督语义、全量数据校验、独立分区物化、训练前 token 预检、训练方案推荐、本地训练、基座/微调同开发集对照、坏例诊断,进入固定题集下的第二轮改进与最终业务验收。训练底座在消费级硬件上微调 0.6B–14B 大模型(前身为 4-bit QLoRA 后训练框架)。
+**面向小团队与个人使用者的本地微调决策工作台** — 从业务目标和样例数据出发，确认预测时可用的输入，以零密钥基础分析或可选的 BYOK Agent 检查数据和监督语义；在固定开发题上比较现有流程，决定继续现有流程、尝试训练还是补充证据。需要训练时，可进行本地微调、查看退步与改进、独立验收，并将人工纠正审阅后纳入新数据版本。
 
-> 当前状态:完整闭环已在本地用虚构数据端到端验证(真实 Qwen3 训练 + 真实 GLM 分析,证据见 `docs/validation/`);真实客户任务与业务验收尚未完成。
+> 当前状态：计划内 20 项工程任务已通过独立验收；离线非慢速回归 4,530 通过、3 跳过。合成数据演练覆盖真实 LoRA 训练、独立验收、纠正回流及 GGUF 运行核验，其中 GGUF 输出发生截断并如实记录。真实用户试点和业务收益仍待验证。详见[验收报告](docs/plans/acceptance.md#independent-final-review)。
 
 ### 核心亮点
 
-- **目标与数据主线**:目标 + 样例 → Agent 联合分析 → 预览确认 → 全量校验 → 分区 → 训练 → 对照 → 下一轮
-- **语义安全层(与任务类型无关)**:盲标核验(隐藏答案让用户自己标)、对比核验(配对选择,防盲点头)、可学性探针(训练前探明可学性)、确定性门禁——业务语义判断不静默通过;场景矩阵持续回归输入形态边界(编码、宽表、混合类型、标点变体等)
+- **目标与数据主线**：目标 + 样例 → 零密钥或 Agent 分析 → 核验监督与分区 → 比较现有流程并记录决定 → 按需训练、对照、验收与交接
+- **人工纠正与交付证据**：人工填写的纠正先核查冲突和保留题集，再审批生成新数据版本；开发决定、独立验收和 GGUF 导出产物同题核验分别记录
+- **语义安全层(与任务类型无关)**:盲标核验(隐藏答案让用户自己标)、对比核验(配对选择,防盲点头)、可学性探针(训练前提供可选证据)、确定性门禁——业务语义判断不静默通过;场景矩阵持续回归输入形态边界(编码、宽表、混合类型、标点变体等)
 - **跨平台训练**:自动检测 NVIDIA GPU(4-bit QLoRA)/ Apple Silicon(bf16 MPS)/ CPU
 - **四种后训练技术**:SFT(监督微调)、DPO(直接偏好优化)、GRPO(组相对策略优化,可插拔奖励)、领域适配
 - **Streamlit 全生命周期面板**:目标与数据 → 配置训练 → 监控 → 评估 → 对比 → 对话,10 个页面
@@ -583,8 +588,8 @@ If this project helped you fine-tune on budget hardware, please ⭐ star the rep
 ### 快速开始
 
 ```bash
-git clone https://github.com/Bensonluo/4bit-QLoRA-post-training.git
-cd 4bit-QLoRA-post-training
+git clone https://github.com/Bensonluo/TuneSmith.git
+cd TuneSmith
 pip install -e ".[ui]"
 # 国内网络 pip 安装慢（含 torch 大包）可加：
 #   pip install -i https://mirrors.aliyun.com/pypi/simple/ -e ".[ui]"

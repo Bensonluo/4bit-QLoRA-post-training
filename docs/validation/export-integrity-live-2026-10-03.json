@@ -1,7 +1,7 @@
 {
   "kind": "real_export_integrity",
   "run_id": "wb-4ae1a6dece3147feb4bfef2fcb36fc0b",
-  "base_model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+  "base_model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
   "status": "exported",
   "repeat_status": "already_exported",
   "output_dir": "/var/folders/v5/hrww6dn52rg7q13b549_fbsc0000gn/T/tunesmith-export-proof-mv00117f/merged",

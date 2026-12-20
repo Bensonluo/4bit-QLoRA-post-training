@@ -33,7 +33,7 @@
     "frozen_digest": "342e9bc5bf2cce0016bb5c13379fbed46454d48b613f6d9eb4a6d6888ea0ab8a",
     "model": {
       "adapter_path": "/private/tmp/tunesmith-training-plan-runs-20260926/wb-8b8acff806e944759c9c15ceb47a5ee7/model",
-      "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "label": "GLM推荐方案训练模型",
       "revision": null
     },
@@ -52,7 +52,7 @@
       },
       "base": {
         "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1",
-        "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "files": {
           "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
           "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -111,7 +111,7 @@
             },
             "base": {
               "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1",
-              "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+              "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
               "files": {
                 "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                 "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -138,7 +138,7 @@
           },
           "requested_model": {
             "adapter_path": "/private/tmp/tunesmith-training-plan-runs-20260926/wb-8b8acff806e944759c9c15ceb47a5ee7/model",
-            "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "label": "GLM推荐方案训练模型",
             "revision": null
           },
@@ -268,7 +268,7 @@
           "load_in_8bit": false,
           "max_length": 1024,
           "merge_dtype": "bfloat16",
-          "name": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "quantization_bits": null,
           "torch_dtype": "bfloat16",
           "trust_remote_code": false,
@@ -327,7 +327,7 @@
           },
           "base": {
             "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1",
-            "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "files": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -353,7 +353,7 @@
             "tokenizer_config.json": "d5d09f07b48c3086c508b30d1c9114bd1189145b74e982a265350c923acd8101",
             "vocab.json": "ca10d7e9fb3ed18575dd1e277a2579c16d108e32f27439684afa0e10b1440910"
           },
-          "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "weight_identity_note": "基础模型权重、配置及 tokenizer 文件均记录实际内容 SHA256。",
           "weights": [
             {
@@ -437,7 +437,7 @@
           "eos_token_id": 151645,
           "is_fast": true,
           "model_max_length": 131072,
-          "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "pad_token_id": 151643,
           "padding_side": "right",
           "truncation_side": "right"

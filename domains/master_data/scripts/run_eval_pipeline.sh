@@ -2,9 +2,10 @@
 # 评测流水线：机构adapter → 产品adapter → LM Studio基线 → qwen3.5-9b → 汇总
 
 set -e
-cd /Users/luopeng/Documents/GitHub/4bit-QLoRA-post-training
+PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+cd "$PROJECT_ROOT"
 
-OUT="/private/tmp/claude-501/-Users-luopeng-Documents-GitHub-4bit-QLoRA-post-training-domains-master-data/afbe87f1-ff95-4ba7-9c8c-bc93360e5048/tasks/pipeline.output"
+OUT="${TUNESMITH_EVAL_LOG:-/tmp/tunesmith-eval-pipeline.log}"
 
 echo "=== 等待机构 adapter 评测完成 ===" | tee -a "$OUT"
 while pgrep -f "eval_adapter_batch.py.*institution.*400" > /dev/null 2>&1; do

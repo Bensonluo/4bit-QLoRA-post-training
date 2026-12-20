@@ -25,8 +25,8 @@ SHOWCASE_ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = (
     ("业务目标与数据", "明确输入、答案与业务要求"),
     ("监督与数据核验", "真实预览、独立分区、预检"),
-    ("本地微调", "按硬件与数据制定训练方案"),
-    ("对照与迭代", "同题比较，按坏例改进"),
+    ("比较现有流程", "固定开发题，决定是否试训"),
+    ("训练与迭代", "按需微调，审阅退步与纠正"),
     ("验收与交付", "独立验收，交接模型与证据"),
 )
 
@@ -105,7 +105,7 @@ def render_workspace() -> None:
     with st.container(key="ts-home"):
         st.caption("业务模型后训练")
         st.title("业务模型工作台")
-        st.write("围绕一个业务目标，核验监督、训练模型、同题对照，最终交付模型与证据。")
+        st.write("围绕业务目标，比较现有流程，按需微调，并交付模型与证据。")
         with st.container(horizontal=True, vertical_alignment="center", gap="medium"):
             if runtime.DISPLAY_ONLY:
                 if st.button(
@@ -238,16 +238,29 @@ def render_workspace() -> None:
             from ui.queries import fetch_runs
 
             if runtime.DISPLAY_ONLY:
+                from ui.public_display_tracking import (
+                    fetch_runs as fetch_public_runs,
+                )
+                from ui.public_display_tracking import public_display_database
                 from ui.tracking_readonly import inspect_tracking_uri
 
-                tracking_state = inspect_tracking_uri(config.MLFLOW_TRACKING_URI)
+                display_database = public_display_database(
+                    config.MLFLOW_TRACKING_URI, config.PROJECT_ROOT
+                )
+                tracking_state = (
+                    "public_sqlite"
+                    if display_database is not None
+                    else inspect_tracking_uri(config.MLFLOW_TRACKING_URI)
+                )
             else:
                 tracking_state = "ready"
-            all_runs = (
-                fetch_runs(config.MLFLOW_TRACKING_URI)
-                if tracking_state == "ready"
-                else pd.DataFrame()
-            )
+                display_database = None
+            if tracking_state == "public_sqlite" and display_database is not None:
+                all_runs = fetch_public_runs(display_database)
+            elif tracking_state == "ready":
+                all_runs = fetch_runs(config.MLFLOW_TRACKING_URI)
+            else:
+                all_runs = pd.DataFrame()
             runs = all_runs.head(3)
         except Exception:
             st.warning("实验记录暂不可读，请到实验记录页检查数据连接。")

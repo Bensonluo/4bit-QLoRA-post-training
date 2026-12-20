@@ -13,7 +13,7 @@ import streamlit as st
 from ui.components.archive_navigation import archive_link, render_archive_source
 from ui.components.run_ids import RUN_STATUS_ZH
 from ui.components.shell import display_navigation
-from ui.config import MLFLOW_TRACKING_URI
+from ui.config import MLFLOW_TRACKING_URI, PROJECT_ROOT
 from ui.runtime import DISPLAY_ONLY, action_button
 
 st.set_page_config(page_title="实验记录", page_icon="📊", layout="wide")
@@ -22,11 +22,18 @@ st.title("📊 实验记录")
 if render_archive_source(key="experiments-history", local_label="本地实验"):
     st.stop()
 
+display_database = None
 if DISPLAY_ONLY:
+    from ui.public_display_tracking import public_display_database
     from ui.tracking_readonly import TrackingStoreUnavailable, inspect_tracking_uri
 
     try:
-        tracking_state = inspect_tracking_uri(MLFLOW_TRACKING_URI)
+        display_database = public_display_database(MLFLOW_TRACKING_URI, PROJECT_ROOT)
+        tracking_state = (
+            "public_sqlite"
+            if display_database is not None
+            else inspect_tracking_uri(MLFLOW_TRACKING_URI)
+        )
     except TrackingStoreUnavailable:
         st.warning("实验存储暂无法安全浏览，请在本地工作台检查后重试。")
         archive_link()
@@ -50,8 +57,15 @@ except ImportError:
 
 # Fetch all runs (cached 30s — see ui/queries.py)
 try:
-    all_experiments = fetch_experiments(MLFLOW_TRACKING_URI)
-    runs = fetch_runs(MLFLOW_TRACKING_URI)
+    if display_database is not None:
+        from ui.public_display_tracking import fetch_experiments as fetch_public_experiments
+        from ui.public_display_tracking import fetch_runs as fetch_public_runs
+
+        all_experiments = fetch_public_experiments(display_database)
+        runs = fetch_public_runs(display_database)
+    else:
+        all_experiments = fetch_experiments(MLFLOW_TRACKING_URI)
+        runs = fetch_runs(MLFLOW_TRACKING_URI)
 except Exception:
     if not DISPLAY_ONLY:
         raise
@@ -331,41 +345,50 @@ if selected_run:
             if metric_names:
                 default_idx = metric_names.index("loss") if "loss" in metric_names else 0
                 chosen = st.selectbox("指标", metric_names, index=default_idx)
-                history = fetch_metric_history_by_run_id(MLFLOW_TRACKING_URI, run_id, chosen)
+                if display_database is not None:
+                    from ui.public_display_tracking import fetch_metric_history
+
+                    history = fetch_metric_history(display_database, run_id, chosen)
+                else:
+                    history = fetch_metric_history_by_run_id(MLFLOW_TRACKING_URI, run_id, chosen)
                 if history:
                     from ui.components.charts import make_metric_timeseries
 
                     fig = make_metric_timeseries({run_label(selected_run): history}, chosen)
                     st.plotly_chart(fig, width="stretch")
         except Exception as e:
-            st.warning(f"加载指标历史失败：{e}")
+            if DISPLAY_ONLY:
+                st.warning("指标历史暂不可读，请查看公开历史档案。")
+            else:
+                st.warning(f"加载指标历史失败：{e}")
 
-    # 单运行删除:软删除(入 .trash,UI 无恢复入口)——必须二次确认,
-    # 00 页 Activity 删除的 popover 范式(caption 如实说明影响范围)。
-    with st.popover("🗑 删除此运行", use_container_width=True):
-        st.caption(
-            "软删除：运行记录将从界面移除（底层进入 MLflow 回收站 .trash），"
-            "config 与日志文件不受影响。"
-        )
-        if action_button("确认删除", type="primary"):
-            mlflow.delete_run(run_id)
-            fetch_runs.clear()  # 30s TTL 缓存不清会让被删运行残留,与 caption 承诺矛盾(04 页 idiom)
-            st.success("已删除。")
-            st.rerun()
-
-    # 训练进程被强制结束时 MLflow 不会自动收尾，记录会一直是「未结束」（R283）。
-    # 这里只能由人确认后改状态：本页不查进程，无法判断是否真的还在跑（R293）。
-    if run_row.get("status") == "RUNNING":
-        with st.popover("✅ 标记为已中断", use_container_width=True):
+    if not DISPLAY_ONLY:
+        # 单运行删除:软删除(入 .trash,UI 无恢复入口)——必须二次确认,
+        # 00 页 Activity 删除的 popover 范式(caption 如实说明影响范围)。
+        with st.popover("🗑 删除此运行", use_container_width=True):
             st.caption(
-                "训练进程被强制结束后，记录会一直停在「未结束」。"
-                "先到「训练动态」确认这次训练已经不在跑了再标记："
-                "状态会改成「已中断」，参数和指标保持不变；改回去需要命令行。"
+                "软删除：运行记录将从界面移除（底层进入 MLflow 回收站 .trash），"
+                "config 与日志文件不受影响。"
             )
-            if action_button("标记为已中断", type="primary"):
-                from mlflow.tracking import MlflowClient
-
-                MlflowClient(MLFLOW_TRACKING_URI).set_terminated(run_id, status="KILLED")
-                fetch_runs.clear()
-                st.success("已标记为已中断。")
+            if action_button("确认删除", type="primary"):
+                mlflow.delete_run(run_id)
+                fetch_runs.clear()  # 30s TTL 缓存不清会让被删运行残留,与 caption 承诺矛盾(04 页 idiom)
+                st.success("已删除。")
                 st.rerun()
+
+        # 训练进程被强制结束时 MLflow 不会自动收尾，记录会一直是「未结束」（R283）。
+        # 这里只能由人确认后改状态：本页不查进程，无法判断是否真的还在跑（R293）。
+        if run_row.get("status") == "RUNNING":
+            with st.popover("✅ 标记为已中断", use_container_width=True):
+                st.caption(
+                    "训练进程被强制结束后，记录会一直停在「未结束」。"
+                    "先到「训练动态」确认这次训练已经不在跑了再标记："
+                    "状态会改成「已中断」，参数和指标保持不变；改回去需要命令行。"
+                )
+                if action_button("标记为已中断", type="primary"):
+                    from mlflow.tracking import MlflowClient
+
+                    MlflowClient(MLFLOW_TRACKING_URI).set_terminated(run_id, status="KILLED")
+                    fetch_runs.clear()
+                    st.success("已标记为已中断。")
+                    st.rerun()

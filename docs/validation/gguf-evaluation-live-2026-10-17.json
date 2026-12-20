@@ -40,11 +40,11 @@
       "native/gguf_eval/main.cpp": "03780386d4d7e1fad9e6097af213ed7e66aec4cc45ac1791e5756de4b0f425a6"
     },
     "sha256": "a451778f5c1a7403cbb89ba6273c52adf0e021895c1277d61bb8a956086265c9",
-    "binary_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
+    "binary_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
   },
   "exports": [
     {
-      "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-qwen3-q4_k_m",
+      "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-qwen3-q4_k_m",
       "run_id": "wb-4ae1a6dece3147feb4bfef2fcb36fc0b",
       "export_evidence_sha256": "ba5eeca4754df5bd9ac7bdb906e831a76eeeebbc3f6447f193c4633ca7262a7b",
       "receipt_unchanged_since_export": true,
@@ -83,7 +83,7 @@
       }
     },
     {
-      "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m",
+      "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m",
       "run_id": "wb-cc351445b14041f58602c99c0c79fba4",
       "export_evidence_sha256": "931aab9f078143e752fff6b6216b81a9a516dddf8cbb4d64054f1cc3814d8147",
       "receipt_unchanged_since_export": true,
@@ -142,8 +142,8 @@
             "validation": 2
           },
           "cases_digest": "0dc1c0558f31e3c8e3a14b7815fe5dd0a04528b7f7029b152b19c24527d372d7",
-          "manifest_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites/086596e5cbd686920d0f4c2f17f4fd123017fce75c3609f73fe95d25b89d4fdb.json",
-          "root": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites",
+          "manifest_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites/086596e5cbd686920d0f4c2f17f4fd123017fce75c3609f73fe95d25b89d4fdb.json",
+          "root": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites",
           "suite_id": "086596e5cbd686920d0f4c2f17f4fd123017fce75c3609f73fe95d25b89d4fdb"
         }
       },
@@ -168,7 +168,7 @@
           "label": "基座",
           "requested_model": {
             "label": "基座",
-            "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "adapter_path": null,
             "revision": null,
             "gguf_path": null,
@@ -176,7 +176,7 @@
           },
           "identity": {
             "base": {
-              "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+              "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
               "files": {
                 "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                 "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -808,15 +808,15 @@
           "label": "本轮微调",
           "requested_model": {
             "label": "本轮微调",
-            "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
-            "adapter_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
+            "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "adapter_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
             "revision": null,
             "gguf_path": null,
             "gguf_runtime_path": null
           },
           "identity": {
             "base": {
-              "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+              "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
               "files": {
                 "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                 "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -832,7 +832,7 @@
               "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1"
             },
             "adapter": {
-              "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
+              "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
               "files": {
                 "adapter_config.json": "f2d746c3c33534e276732635bd659d7874747fd8117bea8c43d3124ca6728edb",
                 "adapter_model.safetensors": "229f89b48d51d25b479528ecf0b5903666b8b439380db2de8e1e8e49aed53713",
@@ -1460,17 +1460,17 @@
           "label": "导出 GGUF",
           "requested_model": {
             "label": "导出 GGUF",
-            "base_model": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
+            "base_model": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
             "adapter_path": null,
             "revision": null,
-            "gguf_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
-            "gguf_runtime_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
+            "gguf_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
+            "gguf_runtime_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
           },
           "identity": {
             "format": "gguf",
             "gguf": {
-              "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m",
-              "file": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
+              "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m",
+              "file": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
               "sha256": "87fb8710cc07a22e132db0c87d64c263c326e93e1a8e9007d4877255153f53d0",
               "export_evidence_sha256": "931aab9f078143e752fff6b6216b81a9a516dddf8cbb4d64054f1cc3814d8147",
               "quantization": "q4_k_m",
@@ -1500,7 +1500,7 @@
               }
             },
             "tokenizer": {
-              "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
+              "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
               "files": {
                 "chat_template.jinja": {
                   "size": 4168,
@@ -1558,7 +1558,7 @@
                 "native/gguf_eval/main.cpp": "03780386d4d7e1fad9e6097af213ed7e66aec4cc45ac1791e5756de4b0f425a6"
               },
               "sha256": "a451778f5c1a7403cbb89ba6273c52adf0e021895c1277d61bb8a956086265c9",
-              "binary_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
+              "binary_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
             },
             "source_training": {
               "run_id": "wb-cc351445b14041f58602c99c0c79fba4",
@@ -1566,12 +1566,12 @@
               "dataset_version": "c97c78769878330516d69424a338f3ec36c047a8ca070bba7359d1a9f323e44a",
               "config_digest": "1a7e10f8078f33ebaf55ad1c2713dc6423872a2ab6eed588357f5d43a2208821",
               "requested_model": {
-                "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
-                "adapter_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model"
+                "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+                "adapter_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model"
               },
               "identity": {
                 "base": {
-                  "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+                  "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
                   "files": {
                     "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                     "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -1587,7 +1587,7 @@
                   "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1"
                 },
                 "adapter": {
-                  "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
+                  "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
                   "files": {
                     "adapter_config.json": "f2d746c3c33534e276732635bd659d7874747fd8117bea8c43d3124ca6728edb",
                     "adapter_model.safetensors": "229f89b48d51d25b479528ecf0b5903666b8b439380db2de8e1e8e49aed53713",
@@ -2234,8 +2234,8 @@
             "validation": 2
           },
           "cases_digest": "0dc1c0558f31e3c8e3a14b7815fe5dd0a04528b7f7029b152b19c24527d372d7",
-          "manifest_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites/086596e5cbd686920d0f4c2f17f4fd123017fce75c3609f73fe95d25b89d4fdb.json",
-          "root": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites",
+          "manifest_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites/086596e5cbd686920d0f4c2f17f4fd123017fce75c3609f73fe95d25b89d4fdb.json",
+          "root": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/iterations/suites",
           "suite_id": "086596e5cbd686920d0f4c2f17f4fd123017fce75c3609f73fe95d25b89d4fdb"
         }
       },
@@ -2260,7 +2260,7 @@
           "label": "基座",
           "requested_model": {
             "label": "基座",
-            "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "adapter_path": null,
             "revision": null,
             "gguf_path": null,
@@ -2268,7 +2268,7 @@
           },
           "identity": {
             "base": {
-              "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+              "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
               "files": {
                 "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                 "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -3156,15 +3156,15 @@
           "label": "本轮微调",
           "requested_model": {
             "label": "本轮微调",
-            "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
-            "adapter_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
+            "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "adapter_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
             "revision": null,
             "gguf_path": null,
             "gguf_runtime_path": null
           },
           "identity": {
             "base": {
-              "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+              "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
               "files": {
                 "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                 "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -3180,7 +3180,7 @@
               "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1"
             },
             "adapter": {
-              "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
+              "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
               "files": {
                 "adapter_config.json": "f2d746c3c33534e276732635bd659d7874747fd8117bea8c43d3124ca6728edb",
                 "adapter_model.safetensors": "229f89b48d51d25b479528ecf0b5903666b8b439380db2de8e1e8e49aed53713",
@@ -4064,17 +4064,17 @@
           "label": "导出 GGUF",
           "requested_model": {
             "label": "导出 GGUF",
-            "base_model": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
+            "base_model": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
             "adapter_path": null,
             "revision": null,
-            "gguf_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
-            "gguf_runtime_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
+            "gguf_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
+            "gguf_runtime_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
           },
           "identity": {
             "format": "gguf",
             "gguf": {
-              "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m",
-              "file": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
+              "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m",
+              "file": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/model-q4_k_m.gguf",
               "sha256": "87fb8710cc07a22e132db0c87d64c263c326e93e1a8e9007d4877255153f53d0",
               "export_evidence_sha256": "931aab9f078143e752fff6b6216b81a9a516dddf8cbb4d64054f1cc3814d8147",
               "quantization": "q4_k_m",
@@ -4104,7 +4104,7 @@
               }
             },
             "tokenizer": {
-              "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
+              "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/gguf/r146-current-qwen3-q4_k_m/hf_tokenizer",
               "files": {
                 "chat_template.jinja": {
                   "size": 4168,
@@ -4162,7 +4162,7 @@
                 "native/gguf_eval/main.cpp": "03780386d4d7e1fad9e6097af213ed7e66aec4cc45ac1791e5756de4b0f425a6"
               },
               "sha256": "a451778f5c1a7403cbb89ba6273c52adf0e021895c1277d61bb8a956086265c9",
-              "binary_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
+              "binary_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/local-tools/llama.cpp-436f6f89e1e5/build-tunesmith-eval/bin/tunesmith-gguf-eval"
             },
             "source_training": {
               "run_id": "wb-cc351445b14041f58602c99c0c79fba4",
@@ -4170,12 +4170,12 @@
               "dataset_version": "c97c78769878330516d69424a338f3ec36c047a8ca070bba7359d1a9f323e44a",
               "config_digest": "1a7e10f8078f33ebaf55ad1c2713dc6423872a2ab6eed588357f5d43a2208821",
               "requested_model": {
-                "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
-                "adapter_path": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model"
+                "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+                "adapter_path": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model"
               },
               "identity": {
                 "base": {
-                  "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+                  "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
                   "files": {
                     "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                     "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -4191,7 +4191,7 @@
                   "content_digest": "0e80bf436f210fabecaff5fd897c732afc7dedd0801731a09f5ad5d43871b4c1"
                 },
                 "adapter": {
-                  "directory": "/Users/luopeng/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
+                  "directory": "/<user-home>/Documents/GitHub/TuneSmith/outputs/workbench/training/wb-cc351445b14041f58602c99c0c79fba4/model",
                   "files": {
                     "adapter_config.json": "f2d746c3c33534e276732635bd659d7874747fd8117bea8c43d3124ca6728edb",
                     "adapter_model.safetensors": "229f89b48d51d25b479528ecf0b5903666b8b439380db2de8e1e8e49aed53713",

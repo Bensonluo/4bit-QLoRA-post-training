@@ -2,6 +2,8 @@
 
 [Roadmap](roadmap.md) · [Ticket queue](development-plan.md) · [Receipts](receipts.md) · [Pilot worksheet](pilot.md)
 
+Historical validation records use redacted local home and temporary-directory prefixes. Their recorded metrics and original artifact digests are retained; any digest that covers an original path refers to the pre-redaction evidence.
+
 **Status** — A1–D3 (20/20) accepted after independent engineering review and corrections. Actual synthetic local training and GGUF runtime outcomes were observed. Real human pilot validation remains pending. See the [independent final review](#independent-final-review) and [ticket receipts](receipts.md).
 
 ## Baseline and handoff

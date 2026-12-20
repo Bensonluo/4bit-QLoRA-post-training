@@ -8,7 +8,7 @@
   "status": "succeeded",
   "config": {
     "model": {
-      "name": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "name": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "quantization_bits": null,
       "load_in_8bit": false,
       "trust_remote_code": false,
@@ -114,7 +114,7 @@
     "full_confirmed_revision": 3,
     "max_length": 256,
     "tokenizer": {
-      "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "is_fast": true,
       "pad_token_id": 151643,
       "eos_token_id": 151645,
@@ -352,7 +352,7 @@
     "dataset_version": "51fc37894ca7e7c4c2729d36fcede2573986aed8011eb15d8eaa889c34546e5f",
     "config_digest": "259d1b2c9a2c6e5d09322b9590b6848e0c7a3ff3278398a5cad8e1dd6e4cb095",
     "model_identity": {
-      "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "config_and_tokenizer_hashes": {
         "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
         "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -427,13 +427,13 @@
         "label": "base",
         "requested_model": {
           "label": "base",
-          "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "adapter_path": null,
           "revision": null
         },
         "identity": {
           "base": {
-            "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "files": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -484,13 +484,13 @@
         "label": "first_sft",
         "requested_model": {
           "label": "first_sft",
-          "base_model": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "base_model": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "adapter_path": "/tmp/tunesmith-live-training-20260926/wb-a059f3b0a20a4fcdbd2b0afc13cec9b2/model",
           "revision": null
         },
         "identity": {
           "base": {
-            "directory": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "directory": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "files": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",

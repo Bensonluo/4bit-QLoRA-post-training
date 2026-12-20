@@ -131,38 +131,56 @@ mlflow_unattributed = 0
 try:
     import mlflow
 
+    display_database = None
     if DISPLAY_ONLY:
+        from ui.public_display_tracking import public_display_database
         from ui.tracking_readonly import inspect_tracking_uri
 
-        tracking_state = inspect_tracking_uri(MLFLOW_TRACKING_URI)
+        display_database = public_display_database(MLFLOW_TRACKING_URI, PROJECT_ROOT)
+        tracking_state = (
+            "public_sqlite"
+            if display_database is not None
+            else inspect_tracking_uri(MLFLOW_TRACKING_URI)
+        )
     else:
         tracking_state = "ready"
-    if tracking_state == "ready":
+    if display_database is not None:
+        from ui.public_display_tracking import fetch_experiments as fetch_public_experiments
+        from ui.public_display_tracking import fetch_runs as fetch_public_runs
+
+        experiment_ids = {
+            experiment_id
+            for experiment_id, name in fetch_public_experiments(display_database)
+            if name == "domain-evaluation"
+        }
+        runs = fetch_public_runs(display_database)
+        if not runs.empty:
+            runs = runs[runs["experiment_id"].isin(experiment_ids)]
+    elif tracking_state == "ready":
         mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
         exp = mlflow.get_experiment_by_name("domain-evaluation")
-        if exp:
-            runs = mlflow.search_runs(experiment_ids=[exp.experiment_id])
-            if not runs.empty:
-                for _, row in runs.iterrows():
-                    run_domain = row.get("tags.eval_domain")
-                    if not isinstance(run_domain, str) or not run_domain.strip():
-                        mlflow_unattributed += 1
-                        continue
-                    if run_domain != selected_domain:
-                        continue
-                    mlflow_data.append(
-                        {
-                            "model": row.get(
-                                "tags.model_name", row.get("tags.mlflow.runName", "unknown")
-                            ),
-                            "source": "mlflow",
-                            **{
-                                k.replace("metrics.", ""): v
-                                for k, v in row.items()
-                                if k.startswith("metrics.")
-                            },
-                        }
-                    )
+        runs = mlflow.search_runs(experiment_ids=[exp.experiment_id]) if exp else None
+    else:
+        runs = None
+    if runs is not None and not runs.empty:
+        for _, row in runs.iterrows():
+            run_domain = row.get("tags.eval_domain")
+            if not isinstance(run_domain, str) or not run_domain.strip():
+                mlflow_unattributed += 1
+                continue
+            if run_domain != selected_domain:
+                continue
+            mlflow_data.append(
+                {
+                    "model": row.get("tags.model_name", row.get("tags.mlflow.runName", "unknown")),
+                    "source": "mlflow",
+                    **{
+                        k.replace("metrics.", ""): v
+                        for k, v in row.items()
+                        if k.startswith("metrics.")
+                    },
+                }
+            )
 except Exception as exc:
     # MLflow is a secondary source — local eval files win, and a missing or
     # unreachable store must not break the page. Keep it visible at debug.

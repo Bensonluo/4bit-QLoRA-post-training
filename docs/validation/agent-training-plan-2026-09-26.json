@@ -57,7 +57,7 @@
       "evaluation_suite": null
     },
     "model_identity": {
-      "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "config_and_tokenizer_hashes": {
         "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
         "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -112,7 +112,7 @@
         "torch_dtype": "bfloat16",
         "use_flash_attention": false
       },
-      "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "rationale": [
         "业务已确认：仅用客户首次原话预测封闭二分类（硬件/物流），内部log记录字段角色为unused、不进入输入，recipe输入列为customer_first_words、监督列为质检确认的category，业务无未解决歧义",
         "唯一通过工具观察的本地候选为Qwen3-1.7B（qwen3架构、上下文40960、tokenizer/权重哈希齐全、无已知问题），本方案选用该路径，不引入任何未观察模型",
@@ -348,10 +348,10 @@
       },
       "models": [
         {
-          "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "status": "available",
           "model_identity": {
-            "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "config_and_tokenizer_hashes": {
               "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
               "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -389,7 +389,7 @@
           },
           "context_capacity": 40960,
           "tokenizer": {
-            "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "is_fast": true,
             "pad_token_id": 151643,
             "eos_token_id": 151645,
@@ -403,14 +403,14 @@
       "scope_note": "当前只交接现有 SFT/LoRA。tokenizer 与分区预检不加载训练权重，不能保证模型能装入内存、所有训练算子兼容或业务效果达标；硬件建议只是起点，最终以真实运行和固定业务评测为准。",
       "probes": [
         {
-          "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "max_length": 1024,
           "evidence_id": "probe:c6f07187f1e5ba4b74d358da6878d001844ef35c40d5bb6c91919106bc2ddc03",
           "result": {
             "status": "passed",
-            "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "model_identity": {
-              "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+              "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
               "config_and_tokenizer_hashes": {
                 "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
                 "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -445,7 +445,7 @@
               "full_confirmed_revision": 4,
               "max_length": 1024,
               "tokenizer": {
-                "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+                "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
                 "is_fast": true,
                 "pad_token_id": 151643,
                 "eos_token_id": 151645,
@@ -522,7 +522,7 @@
         "ok": true,
         "arguments": {
           "max_length": 1024,
-          "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B"
+          "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B"
         },
         "evidence_id": "probe:c6f07187f1e5ba4b74d358da6878d001844ef35c40d5bb6c91919106bc2ddc03"
       },
@@ -567,7 +567,7 @@
               "torch_dtype": "bfloat16",
               "use_flash_attention": false
             },
-            "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "rationale": [
               "业务已确认：仅用客户首次原话预测封闭二分类（硬件/物流），内部log记录字段角色为unused、不进入输入，recipe输入列为customer_first_words、监督列为质检确认的category，业务无未解决歧义",
               "唯一通过工具观察的本地候选为Qwen3-1.7B（qwen3架构、上下文40960、tokenizer/权重哈希齐全、无已知问题），本方案选用该路径，不引入任何未观察模型",
@@ -640,7 +640,7 @@
               "torch_dtype": "bfloat16",
               "use_flash_attention": false
             },
-            "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+            "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
             "rationale": [
               "业务已确认：仅用客户首次原话预测封闭二分类（硬件/物流），内部log记录字段角色为unused、不进入输入，recipe输入列为customer_first_words、监督列为质检确认的category，业务无未解决歧义",
               "唯一通过工具观察的本地候选为Qwen3-1.7B（qwen3架构、上下文40960、tokenizer/权重哈希齐全、无已知问题），本方案选用该路径，不引入任何未观察模型",
@@ -677,9 +677,9 @@
     ],
     "probe": {
       "status": "passed",
-      "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "model_identity": {
-        "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "config_and_tokenizer_hashes": {
           "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
           "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -714,7 +714,7 @@
         "full_confirmed_revision": 4,
         "max_length": 1024,
         "tokenizer": {
-          "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "is_fast": true,
           "pad_token_id": 151643,
           "eos_token_id": 151645,
@@ -790,7 +790,7 @@
       "session_id": "70695b9552884220baaef6fd9dae0883",
       "session_revision": 6,
       "dataset_version": "d2276113253dd15699ffc66ab81b98381e97229aaee2d9e0a165cbfc40421d13",
-      "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "output_dir": "/private/tmp/tunesmith-training-plan-runs-20260926/wb-8b8acff806e944759c9c15ceb47a5ee7/model",
       "status": "prepared",
       "issues": [
@@ -804,7 +804,7 @@
       ],
       "config": {
         "model": {
-          "name": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "quantization_bits": null,
           "load_in_8bit": false,
           "trust_remote_code": false,
@@ -911,7 +911,7 @@
         "full_confirmed_revision": 4,
         "max_length": 1024,
         "tokenizer": {
-          "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+          "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
           "is_fast": true,
           "pad_token_id": 151643,
           "eos_token_id": 151645,
@@ -1133,7 +1133,7 @@
       "failure": null,
       "created_at": "2026-09-26T15:14:21.343341+00:00",
       "model_identity": {
-        "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "config_and_tokenizer_hashes": {
           "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
           "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
@@ -1218,7 +1218,7 @@
     "session_id": "70695b9552884220baaef6fd9dae0883",
     "session_revision": 6,
     "dataset_version": "d2276113253dd15699ffc66ab81b98381e97229aaee2d9e0a165cbfc40421d13",
-    "model_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+    "model_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
     "output_dir": "/private/tmp/tunesmith-training-plan-runs-20260926/wb-8b8acff806e944759c9c15ceb47a5ee7/model",
     "status": "succeeded",
     "issues": [
@@ -1232,7 +1232,7 @@
     ],
     "config": {
       "model": {
-        "name": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "name": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "quantization_bits": null,
         "load_in_8bit": false,
         "trust_remote_code": false,
@@ -1339,7 +1339,7 @@
       "full_confirmed_revision": 4,
       "max_length": 1024,
       "tokenizer": {
-        "name_or_path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+        "name_or_path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
         "is_fast": true,
         "pad_token_id": 151643,
         "eos_token_id": 151645,
@@ -1582,7 +1582,7 @@
     "failure": null,
     "created_at": "2026-09-26T15:14:21.343341+00:00",
     "model_identity": {
-      "path": "/Users/luopeng/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
+      "path": "/<user-home>/.cache/huggingface/hub/Qwen/Qwen3-1___7B",
       "config_and_tokenizer_hashes": {
         "config.json": "1ddb5b89ebc90dcb417a45c213d818577e65976454d29385c8f6140771d95197",
         "configuration.json": "f888421726665e8a84b738eed42a64875aed79de8be7daade851ac8bf4c0cef9",
