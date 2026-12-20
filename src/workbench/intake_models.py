@@ -296,6 +296,49 @@ class DatasetArtifact(Contract):
     evaluation_suite: dict[str, Any] | None = None
 
 
+class InputConfirmationBinding(Contract):
+    """What the operator looked at when confirming: task, sources, schema, mapping, revision."""
+
+    session_id: str
+    source_digests: dict[str, str]
+    source_views: dict[str, str] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    columns: list[str]
+    target: str
+    groups: list[str]
+    revision: int
+
+
+class InputConfirmation(Contract):
+    """The operator's statement of the prediction moment and the inputs that exist then.
+
+    The product cannot infer when a field becomes available in a business process.
+    A keyless analysis of custom data may use only columns listed here. The
+    statement is checked against the binding whenever it is relied on, so a change
+    of source, schema or answer column makes it unusable without deleting it.
+    """
+
+    version: Literal[1] = 1
+    prediction_moment: str = Field(min_length=1, max_length=500)
+    available_columns: list[str] = Field(min_length=1)
+    reviewed_columns: list[str] = Field(default_factory=list)
+    binding: InputConfirmationBinding
+
+    @model_validator(mode="after")
+    def validate_columns(self) -> InputConfirmation:
+        names = [*self.available_columns, *self.reviewed_columns]
+        if any(not name.strip() for name in names):
+            raise ValueError("输入确认的字段名不能为空。")
+        if len(set(self.available_columns)) != len(self.available_columns):
+            raise ValueError("输入确认的可用字段不能重复。")
+        if self.binding.target in self.available_columns:
+            raise ValueError("答案列不能同时是预测时的可用输入。")
+        if set(self.binding.groups) & set(self.available_columns):
+            raise ValueError("分组字段不能同时是预测时的可用输入。")
+        return self
+
+
 class IntakeSession(Contract):
     session_id: str
     revision: int = 0
@@ -323,5 +366,13 @@ class IntakeSession(Contract):
         ),
     )
     agent_model: str = ""
+    input_confirmation: InputConfirmation | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+        description=(
+            "操作者对预测时刻与可用输入的明确确认（零密钥自定义任务）；仅确认过的字段可进入"
+            "基础分析配方。旧任务没有此字段，重新启动训练前需要先确认。"
+        ),
+    )
     tool_trace: list[dict[str, Any]] = Field(default_factory=list)
     updated_at: str = ""

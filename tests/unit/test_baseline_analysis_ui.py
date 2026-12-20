@@ -4,9 +4,12 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.keyless_confirmation import confirm_inputs
+
 pytest.importorskip("streamlit")
 
 from tests.unit import test_data_intake_ui as intake_ui
+from tests.unit.keyless_confirmation import state_moment
 
 data_page = intake_ui.data_page
 button = intake_ui.button
@@ -47,7 +50,7 @@ def test_baseline_analysis_entry_needs_no_agent_client(data_page):
     target.select("类别").run()
     groups = next(m for m in page.multiselect if m.label.startswith("业务分组字段"))
     groups.set_value(["编号"]).run()
-    apply = next(b for b in page.button if b.label == "生成基础分析并预览")
+    apply = state_moment(page)
     assert not apply.disabled
     apply.click().run()
     assert not page.exception
@@ -74,7 +77,7 @@ def test_baseline_next_steps_bullet_avoids_cli_command_tokens(data_page):
     page.selectbox(key="intake_select").select(session.session_id).run()
     target = next(s for s in page.selectbox if s.label.startswith("答案列"))
     target.select("类别").run()
-    next(b for b in page.button if b.label == "生成基础分析并预览").click().run()
+    state_moment(page).click().run()
     assert not page.exception
     text = "\n".join(m.value for m in page.markdown)
     assert "**下一步：**" in text
@@ -105,7 +108,7 @@ def test_baseline_analysis_supports_temporal_partition_fields(temporal_page):
     next(s for s in page.selectbox if s.label.startswith("标签窗口结束时间字段")).select(
         "窗口结束"
     ).run()
-    apply = next(b for b in page.button if b.label == "生成基础分析并预览")
+    apply = state_moment(page)
     # 边界未填：必须报错，不能退回随机切分。
     apply.click().run()
     assert not page.exception
@@ -123,7 +126,9 @@ def test_baseline_analysis_supports_temporal_partition_fields(temporal_page):
     next(t for t in page.text_input if t.label.startswith("观察截止")).input(
         "2026-04-01T00:00:00Z"
     ).run()
-    apply.click().run()
+    # The completed temporal mapping excludes the label-window end and needs
+    # a new explicit availability choice.
+    state_moment(page).click().run()
     assert not page.exception
     current = service.load(session.session_id)
     policy = current.analysis.recipe.temporal_split
@@ -158,7 +163,7 @@ def test_baseline_temporal_wrong_time_column_errors_in_place(temporal_page):
         ("观察截止", "2026-04-01T00:00:00Z"),
     ):
         next(t for t in page.text_input if t.label.startswith(label)).input(value).run()
-    next(b for b in page.button if b.label == "生成基础分析并预览").click().run()
+    state_moment(page).click().run()
     assert not page.exception
     assert any("编号不是有效ISO时间" in error.value for error in page.error)
     assert service.load(session.session_id).analysis is None
@@ -169,6 +174,23 @@ def test_materialized_temporal_dataset_card_restates_policy_and_plain_summary(te
     service, session, page = temporal_page
     from src.workbench.baseline_analysis import propose_baseline_analysis
 
+    session = confirm_inputs(
+        service,
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            excluded_columns=["编号"],
+            temporal_policy={
+                "available_at_column": "记录时间",
+                "prediction_at_column": "决策时间",
+                "label_end_at_column": "窗口结束",
+                "validation_start": "2026-02-01T00:00:00Z",
+                "test_start": "2026-03-01T00:00:00Z",
+                "observation_end": "2026-04-01T00:00:00Z",
+            },
+        ),
+    )
     session = service.apply_analysis(
         session,
         propose_baseline_analysis(
@@ -306,7 +328,7 @@ def test_inference_panel_shows_archetype_and_editable_instruction_takes_effect(d
 
     # 编辑指令 → 应用后生效
     instruction_box.set_value("判断售后类别，答案只给一个词。").run()
-    next(b for b in page.button if b.label == "生成基础分析并预览").click().run()
+    state_moment(page).click().run()
     assert not page.exception
     current = service.load(session.session_id)
     assert current.analysis.recipe.instruction == "判断售后类别，答案只给一个词。"
@@ -320,7 +342,7 @@ def test_cleared_instruction_falls_back_to_auto_composed(data_page):
     next(s for s in page.selectbox if s.label.startswith("答案列")).select("类别").run()
     instruction_box = next(t for t in page.text_area if t.label.startswith("任务指令（由推断组装"))
     instruction_box.set_value("   ").run()
-    next(b for b in page.button if b.label == "生成基础分析并预览").click().run()
+    state_moment(page).click().run()
     assert not page.exception
     current = service.load(session.session_id)
     assert "答案必须且只能是以下之一" in current.analysis.recipe.instruction
@@ -335,7 +357,7 @@ def test_archetype_badge_shown_in_business_understanding(data_page, monkeypatch)
     page.run()
     page.selectbox(key="intake_select").select(session.session_id).run()
     next(s for s in page.selectbox if s.label.startswith("答案列")).select("类别").run()
-    next(b for b in page.button if b.label == "生成基础分析并预览").click().run()
+    state_moment(page).click().run()
     assert not page.exception
     assert any("任务形态推断：分类" in message.value for message in page.success), (
         "业务理解顶部应显示分类徽标"

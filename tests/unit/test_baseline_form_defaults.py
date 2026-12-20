@@ -47,6 +47,7 @@ from src.workbench.demo_task import (
 from src.workbench.intake_service import IntakeService
 from tests.unit import test_baseline_analysis_ui as baseline_ui
 from tests.unit import test_data_intake_ui as intake_ui
+from tests.unit.keyless_confirmation import confirm_inputs, state_moment
 from tests.unit.test_data_intake import analysis
 
 data_page = intake_ui.data_page
@@ -83,8 +84,15 @@ def _multi(page, prefix):
     return next(item for item in page.multiselect if item.label.startswith(prefix))
 
 
+def apply_keyless(service, session, analysis, **options):
+    """Apply a baseline analysis to custom data: the operator's statement comes first."""
+    session = confirm_inputs(service, session, analysis)
+    return service.apply_analysis(session, analysis, **options)
+
+
 def _apply(page):
-    return next(item for item in page.button if item.label == "生成基础分析并预览")
+    # The operator's own data states its prediction moment before the form generates.
+    return state_moment(page)
 
 
 def _analysed(service):
@@ -179,7 +187,8 @@ def test_form_defaults_prefer_the_demo_spec_then_the_applied_baseline_then_nothi
     assert agent.analysis is not None
     assert baseline_form_defaults(agent, ROOT) is None
 
-    baseline = service.apply_analysis(
+    baseline = apply_keyless(
+        service,
         service.load(real.session_id),
         propose_baseline_analysis(
             real, target_column="类别", group_columns=["编号"], excluded_columns=["处理结果"]
@@ -280,7 +289,8 @@ def test_form_shows_the_applied_baseline_on_a_fresh_page(data_page):
     """Reopening a task must show what is applied, not offer to replace it with another column."""
     service, _, page = data_page
     session = service.create(DEMO_GOAL, "工单.csv", REAL)
-    service.apply_analysis(
+    apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session, target_column="类别", group_columns=["编号"], excluded_columns=["处理结果"]
@@ -328,7 +338,8 @@ def _text(page, prefix):
 
 def _apply_time_partition(service, session):
     """Apply a baseline that splits by time and carries an instruction the user edited."""
-    return service.apply_analysis(
+    return apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session,
@@ -362,7 +373,8 @@ def test_time_partition_and_instruction_belong_to_their_own_mapping(tmp_path):
     raw, name = _demo(None)
     service = IntakeService(tmp_path / "intake")
     demo = service.create("演示目标", name, raw)
-    other = service.apply_analysis(
+    other = apply_keyless(
+        service,
         demo,
         propose_baseline_analysis(demo, target_column="处理结果", instruction=EDITED_INSTRUCTION),
         model="baseline-deterministic",
@@ -374,7 +386,8 @@ def test_time_partition_and_instruction_belong_to_their_own_mapping(tmp_path):
     assert defaults["instruction"] is None and defaults["temporal"] is None
 
     # The same demo under the demo mapping: the edited instruction is what is applied.
-    same = service.apply_analysis(
+    same = apply_keyless(
+        service,
         service.load(demo.session_id),
         propose_baseline_analysis(
             service.load(demo.session_id),
@@ -419,7 +432,8 @@ def test_form_brings_back_the_applied_time_partition_on_a_fresh_page(temporal_pa
 def test_form_brings_back_an_edited_instruction_on_a_fresh_page(data_page):
     service, _, page = data_page
     session = service.create(DEMO_GOAL, "工单.csv", REAL)
-    service.apply_analysis(
+    apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session,
@@ -471,7 +485,8 @@ def test_unticking_is_the_only_way_a_regeneration_drops_the_time_partition(tempo
 def test_page_says_so_when_it_cannot_bring_the_time_partition_back(temporal_page):
     """Only the CLI can apply a partition whose time field is the answer column itself."""
     service, session, page = temporal_page
-    service.apply_analysis(
+    apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session,
@@ -519,7 +534,8 @@ def test_page_says_when_the_demo_prefill_differs_from_the_applied_analysis(data_
     button(page, DEMO_SAMPLE_BUTTON).click().run()
     assert not page.exception
     demo = next(item for item in service.list_sessions() if item.source.name == DEMO_SAMPLE_NAME)
-    service.apply_analysis(
+    apply_keyless(
+        service,
         demo,
         propose_baseline_analysis(demo, target_column="处理结果", instruction=EDITED_INSTRUCTION),
         model="baseline-deterministic",
@@ -713,8 +729,11 @@ def _demo_task(service, **choices):
     raw, name = _demo(None)
     task = service.create("演示目标", name, raw)
     if choices:
-        task = service.apply_analysis(
-            task, propose_baseline_analysis(task, **choices), model="baseline-deterministic"
+        task = apply_keyless(
+            service,
+            task,
+            propose_baseline_analysis(task, **choices),
+            model="baseline-deterministic",
         )
     return task
 
@@ -781,7 +800,8 @@ def test_view_of_a_real_task(tmp_path, shown, expected):
     """For data the product does not know, the preselection is the applied baseline itself."""
     service = IntakeService(tmp_path / "intake")
     task = service.create(DEMO_GOAL, "工单.csv", REAL)
-    task = service.apply_analysis(
+    task = apply_keyless(
+        service,
         task,
         propose_baseline_analysis(
             task, target_column="类别", group_columns=["编号"], excluded_columns=["处理结果"]
@@ -865,7 +885,8 @@ def test_page_names_the_preselection_again_when_the_widgets_show_it(data_page):
     # Another analysis replaces the task's while this page is open: the widgets keep their
     # selection, which now is neither the preselection nor what is applied.
     replaced = service.load(demo.session_id)
-    service.apply_analysis(
+    apply_keyless(
+        service,
         replaced,
         propose_baseline_analysis(replaced, target_column="处理结果", group_columns=["编号"]),
         model="baseline-deterministic",
@@ -990,8 +1011,11 @@ def test_keyless_entry_does_not_call_a_time_partition_agent_only(data_page):
 
 def _applied(service, session, **choices):
     """The task with a baseline applied from `choices`."""
-    return service.apply_analysis(
-        session, propose_baseline_analysis(session, **choices), model="baseline-deterministic"
+    return apply_keyless(
+        service,
+        session,
+        propose_baseline_analysis(session, **choices),
+        model="baseline-deterministic",
     )
 
 
@@ -1426,7 +1450,8 @@ def test_the_page_states_a_partition_the_demo_prefill_does_not_carry(temporal_pa
     )
     service, _, page = temporal_page
     session = service.create("根据客户描述判断售后类别", DEMO_SAMPLE_NAME, demo_path.read_bytes())
-    service.apply_analysis(
+    apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session,
@@ -1458,7 +1483,8 @@ def test_real_task_offers_the_applied_selection_again_after_a_change(data_page):
     again by hand."""
     service, _, page = data_page
     session = service.create(DEMO_GOAL, "工单.csv", REAL)
-    service.apply_analysis(
+    apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session,
@@ -1500,7 +1526,8 @@ def test_the_restore_render_keeps_the_keyless_expander_open(data_page):
     or the click looks like it did nothing."""
     service, _, page = data_page
     session = service.create(DEMO_GOAL, "工单.csv", REAL)
-    service.apply_analysis(
+    apply_keyless(
+        service,
         session,
         propose_baseline_analysis(
             session,

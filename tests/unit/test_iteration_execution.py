@@ -493,6 +493,26 @@ def test_worker_preflight_warning_pauses_with_pure_fact_message(tmp_path, monkey
     assert record["issues"] == [{"severity": "warning", "message": "3 行答案截断"}]
 
 
+def test_worker_capacity_warning_requires_review_even_if_token_preflight_passed(
+    tmp_path, monkeypatch
+):
+    world = _worker_world(tmp_path, monkeypatch)
+    warning = {
+        "code": "context_capacity_unknown",
+        "severity": "warning",
+        "message": "无法确定该模型的上下文长度",
+    }
+    world["knobs"]["prepared_run"] = {
+        "status": "prepared",
+        "preflight": {"status": "passed", "issues": []},
+        "issues": [warning],
+    }
+    assert world["service"].run_worker(IDENTITY) is False
+    record = world["service"].get(IDENTITY)
+    assert record["status"] == "awaiting_warning_ack"
+    assert record["issues"] == [warning]
+
+
 def test_worker_incomplete_evaluation_blocks_with_pure_fact_message(tmp_path, monkeypatch):
     """R100 六态收敛⑤：开发集对照未完整完成的 message 只报事实，notes 转警示清单；
     「请查看评测报告」的查看指向交给摘要/页面。"""

@@ -202,6 +202,32 @@ def test_freeze_question_suite_does_not_rewrite_parent_training_data(training_pa
     assert current.revision == session.revision
 
 
+def test_unknown_model_capacity_has_an_acknowledgement_control(training_page):
+    _, session, page, calls, records = training_page
+    records.append(
+        {
+            "run_id": "capacity-run",
+            "status": "prepared",
+            "dataset_version": session.dataset.version,
+            "preflight": {"status": "passed", "issues": []},
+            "config": {},
+            "issues": [
+                {
+                    "code": "context_capacity_unknown",
+                    "severity": "warning",
+                    "message": "无法确定该模型的上下文长度",
+                }
+            ],
+        }
+    )
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert button(page, "启动这轮训练").disabled
+    next(c for c in page.checkbox if c.label.startswith("已核对任务规约与预检提示")).check().run()
+    button(page, "启动这轮训练").click().run()
+    assert calls[-1][-1] is True
+
+
 def test_preflight_warnings_require_review_and_failures_remain_visible(training_page):
     _, session, page, calls, records = training_page
     records.append(
@@ -1184,3 +1210,39 @@ def test_base_model_directory_inputs_share_one_name():
         "本地基础模型目录（每行一个）",
         "本地 tokenizer 目录或已缓存标识",
     }
+
+
+def test_blocked_run_shows_context_limit_as_an_error_without_a_start_button(training_page):
+    """A request beyond the base model's context stays a visible, explained dead end."""
+    service, session, page, calls, records = training_page
+    message = "请求的训练长度 256 超过本地模型的上下文长度 64（来源：config.json 的 n_positions）。"
+    records.append(
+        {
+            "run_id": "blocked-run",
+            "session_id": session.session_id,
+            "status": "blocked",
+            "dataset_version": session.dataset.version,
+            "model_path": "/tmp/base",
+            "output_dir": None,
+            "context_capacity": {
+                "capacity": 64,
+                "source": "config.json 的 n_positions",
+                "note": None,
+            },
+            "preflight": {"status": "blocked", "issues": []},
+            "config": {},
+            "issues": [
+                {
+                    "code": "context_capacity_exceeded",
+                    "severity": "blocking",
+                    "message": message,
+                }
+            ],
+        }
+    )
+    page.run()
+    page.selectbox(key="intake_select").select(session.session_id).run()
+    assert not page.exception
+    assert any(message in item.value for item in page.error)
+    assert not any(b.label == "启动这轮训练" for b in page.button)
+    assert calls == []

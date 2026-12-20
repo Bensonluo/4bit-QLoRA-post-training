@@ -466,18 +466,18 @@ class IterationExecutionService:
                         message="启动前数据校验未通过。",
                     )
                     return False
-                warnings = [
-                    issue
-                    for issue in (preflight.get("issues") or [])
-                    if issue.get("severity") == "warning"
-                ]
+                # Prepared runs can carry model-capacity warnings outside the
+                # tokenizer preflight. The same warnings must reach review.
+                issues = list(run.get("issues") or [])
+                issues.extend(item for item in preflight.get("issues") or [] if item not in issues)
+                warnings = [issue for issue in issues if issue.get("severity") == "warning"]
                 if warnings and not record["options"]["acknowledge_warnings"]:
                     # New preflight warnings are shown first; the user must review
                     # them before the first submission proceeds.
                     write_transition(
                         "awaiting_warning_ack",
                         run_id=iteration["new_run_id"],
-                        issues=preflight["issues"],
+                        issues=issues,
                         # R100 去重:message 只报事实,恢复指引(勾选确认继续+命令行
                         # 命令)由 summarize_execution 的 awaiting 分支单处输出。
                         message="预检存在需核对的提示。",
@@ -501,6 +501,11 @@ class IterationExecutionService:
                     live,
                     acknowledge_warnings=record["options"]["acknowledge_warnings"],
                     execution_id=iteration_id,
+                    **(
+                        {"recovery_intake_root": self.intake_root}
+                        if live.agent_model == "baseline-deterministic"
+                        else {}
+                    ),
                 )
 
             run = iterations._effective_training_run(iteration["new_run_id"])

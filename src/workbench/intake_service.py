@@ -17,10 +17,16 @@ from uuid import uuid4
 from src.agent.intake import ChatClient, analyze_intake
 from src.workbench.answer_sheet import missing_answer_rows
 from src.workbench.full_data import full_data_is_current, validate_full_source
+from src.workbench.input_confirmation import (
+    KEYLESS_MODEL,
+    confirmation_binding,
+    require_input_confirmation,
+)
 from src.workbench.intake_models import (
     BusinessExample,
     Finding,
     FullDataValidation,
+    InputConfirmation,
     IntakeAnalysis,
     IntakeSession,
     PreviewRow,
@@ -49,6 +55,15 @@ def _label_source_view_digest(report: FullDataValidation) -> str:
     )
 
 
+def _label_binding(session: IntakeSession, report: FullDataValidation) -> str:
+    source = _label_source_view_digest(report)
+    if session.agent_model == KEYLESS_MODEL and session.input_confirmation is not None:
+        return "input-confirmed:" + content_digest(
+            {"source": source, "confirmation": session.input_confirmation.model_dump(mode="json")}
+        )
+    return source
+
+
 def _contrast_binding(session: IntakeSession) -> str | None:
     """Bind contrast checks to the actual parsed source and displayed preview.
 
@@ -57,13 +72,14 @@ def _contrast_binding(session: IntakeSession) -> str | None:
     """
     if session.preview is None or session.analysis is None or session.analysis.recipe is None:
         return None
-    return "view-v2:" + content_digest(
-        {
-            "source_view": source_view_digest(session.source),
-            "recipe": session.analysis.recipe.model_dump(mode="json"),
-            "preview": session.preview.model_dump(mode="json"),
-        }
-    )
+    payload = {
+        "source_view": source_view_digest(session.source),
+        "recipe": session.analysis.recipe.model_dump(mode="json"),
+        "preview": session.preview.model_dump(mode="json"),
+    }
+    if session.agent_model == KEYLESS_MODEL and session.input_confirmation is not None:
+        payload["input_confirmation"] = session.input_confirmation.model_dump(mode="json")
+    return "view-v2:" + content_digest(payload)
 
 
 def _contrast_question_pool(labelled: list[PreviewRow]) -> int:
@@ -447,6 +463,8 @@ class IntakeService:
         self.root = Path(root)
         self.read_only = read_only
         self.database = self.root / "intake.sqlite"
+        # Where the built-in examples are read from when deciding whether a task is one.
+        self.project_root = Path(__file__).resolve().parents[2]
         if read_only:
             return
         self.root.mkdir(parents=True, exist_ok=True)
@@ -573,6 +591,10 @@ class IntakeService:
         if report is None or recipe is None:
             session.label_verification = None
             return session
+        # A check belongs to the full-data report and recipe it was run against. Once
+        # the analysis no longer matches that report, no stored check speaks for the
+        # current inputs, whatever digest the superseded report still carries.
+        report_is_current = full_data_is_current(session)
         with self._connect() as connection:
             if (
                 connection.execute(
@@ -583,16 +605,20 @@ class IntakeService:
             ):
                 session.label_verification = None
                 return session
-            row = connection.execute(
-                "SELECT verification_id, status, verdict, result, created_at FROM label_verifications "
-                "WHERE session_id=? AND full_source_digest=? AND recipe_digest=? "
-                "ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                (
-                    session.session_id,
-                    _label_source_view_digest(report),
-                    report.approved_recipe_digest,
-                ),
-            ).fetchone()
+            row = (
+                connection.execute(
+                    "SELECT verification_id, status, verdict, result, created_at FROM label_verifications "
+                    "WHERE session_id=? AND full_source_digest=? AND recipe_digest=? "
+                    "ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                    (
+                        session.session_id,
+                        _label_binding(session, report),
+                        report.approved_recipe_digest,
+                    ),
+                ).fetchone()
+                if report_is_current
+                else None
+            )
             if row is None:
                 stale = connection.execute(
                     "SELECT verdict, created_at FROM label_verifications "
@@ -729,6 +755,12 @@ class IntakeService:
             full_source=session.full_data.source if session.full_data else None,
             other_sources=raw_sources,
         )
+        if model == KEYLESS_MODEL:
+            # A keyless analysis of custom data rests on the operator's statement of
+            # the prediction moment and its inputs; nothing is inferred here.
+            if analysis.composition is not None or analysis.adapter is not None:
+                raise ValueError("基础分析仅支持直接使用单表字段，请先确认实际输入。")
+            require_input_confirmation(session, analysis)
         session.sources = raw_sources
         session.source = source
         session.profile = profile_source(source)
@@ -758,7 +790,81 @@ class IntakeService:
             session.full_data.status = "stale"
             session.full_data.confirmed_revision = None
         session.agent_model = model
-        return self._save(session, session.revision)
+        # The returned task states its supervision the same way a reload would:
+        # a blind check bound to the previous recipe is reported as stale, not kept.
+        return self._attach_label_verification(self._save(session, session.revision))
+
+    def confirm_inputs(
+        self,
+        session_id: str,
+        expected_revision: int,
+        *,
+        prediction_moment: str,
+        available_columns: list[str],
+        target_column: str,
+        group_columns: list[str] | tuple[str, ...] = (),
+    ) -> IntakeSession:
+        """Record the operator's statement; nothing about availability is inferred.
+
+        `available_columns` is the complete list of inputs that exist at
+        `prediction_moment`. A later keyless analysis may use only these. The
+        statement is bound to the task, sources, schema and answer column as they
+        are now; a view of an older revision is rejected.
+        """
+        self._require_writable()
+        session = self.load(session_id)
+        if session.revision != expected_revision:
+            raise ValueError("任务已更新，请先查看最新内容，再确认预测时刻与可用输入。")
+        moment = prediction_moment.strip() if isinstance(prediction_moment, str) else ""
+        if not moment:
+            raise ValueError("请说明预测时刻（例如「客户第一次留言时」）。")
+        if not isinstance(available_columns, list) or not all(
+            isinstance(column, str) for column in available_columns
+        ):
+            raise ValueError("请逐个列出预测时可用的输入字段。")
+        columns = [column.strip() for column in available_columns]
+        if not columns:
+            raise ValueError("请至少确认一个预测时可用的输入字段。")
+        if len(set(columns)) != len(columns):
+            raise ValueError("预测时可用的输入字段不能重复。")
+        known = set(session.source.columns)
+        unknown = [column for column in columns if column not in known]
+        if unknown:
+            raise ValueError(f"确认的字段不在数据中：{'、'.join(unknown)}。")
+        if target_column in columns:
+            raise ValueError("答案列是预测的结果，不能同时列为预测时的可用输入。")
+        groups = list(dict.fromkeys(group_columns))
+        if target_column not in known or set(groups) - known or target_column in groups:
+            raise ValueError("答案列与分组字段必须是当前数据中的不同字段。")
+        overlapping = [group for group in groups if group in columns]
+        if overlapping:
+            raise ValueError(f"分组字段用于隔离分区，不能同时列为输入：{'、'.join(overlapping)}。")
+        confirmation = InputConfirmation(
+            prediction_moment=moment,
+            available_columns=columns,
+            binding=confirmation_binding(
+                session, target=target_column, groups=groups, revision=session.revision + 1
+            ),
+        )
+        previous = session.input_confirmation
+        if previous is not None:
+            # Confirming precisely the same statement is idempotent. Ordinary
+            # revisions (such as full-data review) do not reset that statement.
+            previous_payload = previous.model_dump(exclude={"binding": {"revision"}})
+            current_payload = confirmation.model_dump(exclude={"binding": {"revision"}})
+            if previous_payload == current_payload:
+                return session
+        session.input_confirmation = confirmation
+        if session.agent_model == KEYLESS_MODEL:
+            # A new prediction moment or mapping can change the meaning of the
+            # same rows. Old data approvals cannot authorize a new run.
+            session.confirmed_revision = None
+            session.dataset = None
+            session.training_preflight = None
+            if session.full_data:
+                session.full_data.status = "stale"
+                session.full_data.confirmed_revision = None
+        return self._attach_label_verification(self._save(session, session.revision))
 
     def analyze(self, session_id: str, client: ChatClient) -> IntakeSession:
         self._require_writable()
@@ -998,6 +1104,8 @@ class IntakeService:
         session = self.load(session_id)
         if session.revision != expected_revision:
             raise ValueError("方案已变化，请先查看最新预览。")
+        if session.agent_model == KEYLESS_MODEL:
+            require_input_confirmation(session)
         if next_action(session) != "review_preview" or session.preview is None:
             raise ValueError("当前方案仍有业务问题、缺标签或转换问题，不能确认数据就绪。")
         chosen = set(row_ids) if row_ids is not None else {r.row_id for r in session.preview.rows}
@@ -1179,7 +1287,7 @@ class IntakeService:
         labelled = [row for row in report.preview.rows if row.target is not None]
         if not labelled:
             raise ValueError("当前全量预览没有已标注的行，无法核验。")
-        source_view_digest = _label_source_view_digest(report)
+        source_view_digest = _label_binding(session, report)
         binding = source_view_digest + report.approved_recipe_digest
         by_id = {row.row_id: row for row in labelled}
         with self._connect() as connection:
@@ -1319,7 +1427,7 @@ class IntakeService:
         report = session.full_data
         if report is None:
             raise ValueError("当前全量资料缺失，无法核验盲标题目的暴露历史。")
-        current_view_digest = source_view_digest or _label_source_view_digest(report)
+        current_view_digest = source_view_digest or _label_binding(session, report)
         completed = connection.execute(
             "SELECT row_ids,result,full_source_digest,recipe_digest FROM label_verifications "
             "WHERE session_id=? AND status='completed'",
@@ -1365,9 +1473,10 @@ class IntakeService:
         if status != "pending":
             raise ValueError("该盲标核验已提交过结论，请开始新的核验。")
         report = session.full_data
-        source_view_digest = _label_source_view_digest(report) if report else None
+        source_view_digest = _label_binding(session, report) if report else None
         if (
             report is None
+            or not full_data_is_current(session)
             or source_view_digest != full_digest
             or report.approved_recipe_digest != recipe_digest
         ):

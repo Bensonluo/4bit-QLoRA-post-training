@@ -17,7 +17,7 @@ from src.workbench.intake_service import IntakeService
 from src.workbench.task_ids import short_task_id
 from ui import config, runtime
 from ui.components.run_ids import RUN_STATUS_ZH, distinct_run_id_prefixes
-from ui.components.task_state import task_state
+from ui.components.task_state import resume_label, resume_task, task_state
 
 SHOWCASE_ROOT = Path(__file__).resolve().parents[2]
 
@@ -106,12 +106,35 @@ def render_workspace() -> None:
                     icon=":material/arrow_forward:",
                 ):
                     open_task(sessions[0].session_id if sessions else None)
-            elif st.button("创建业务任务", type="primary", icon=":material/add:"):
-                open_task()
+            elif not sessions:
+                if st.button("创建业务任务", type="primary", icon=":material/add:"):
+                    open_task()
+            else:
+                # A returning user continues the task they touched last; creating
+                # a new one stays one click away on the same row.
+                resume = resume_task(sessions)
+                if resume is not None and st.button(
+                    resume_label(resume),
+                    type="primary",
+                    icon=":material/arrow_forward:",
+                    key="ts-resume-task",
+                    width="stretch",
+                ):
+                    open_task(resume.session_id)
+                if st.button(
+                    "创建业务任务", icon=":material/add:", key="ts-create-task", width="stretch"
+                ):
+                    open_task()
             st.page_link(
                 "views/08_Showcase.py",
                 label="查看历史成果",
                 icon=":material/auto_stories:",
+            )
+        if not runtime.DISPLAY_ONLY and sessions and (resume := resume_task(sessions)) is not None:
+            state = task_state(resume)
+            st.caption(
+                f"上次处理：{state.label} · {resume.source.name} · {short_task_id(resume.session_id)}"
+                f"（{resume.goal}）"
             )
         if runtime.DISPLAY_ONLY and sessions:
             recent = sessions[0]

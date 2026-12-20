@@ -10,8 +10,11 @@ import shutil
 import sys
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
+
+from tests.unit.keyless_confirmation import confirm_inputs
 
 pytest.importorskip("datasets")
 pytest.importorskip("peft")
@@ -19,6 +22,7 @@ pytest.importorskip("peft")
 from src.workbench.baseline_analysis import propose_baseline_analysis
 from src.workbench.demo_task import DEMO_GOAL, demo_full, demo_sample
 from src.workbench.intake_service import IntakeService
+from src.workbench.model_capacity import EXCEEDED
 from src.workbench.training_runs import TrainingRunService
 from tests.unit.test_data_intake import CSV
 
@@ -32,16 +36,12 @@ FULL_TICKETS = (
 ).encode()
 
 
-@pytest.fixture()
-def journey(tmp_path, monkeypatch):
-    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
-    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
-    monkeypatch.setenv("HF_DATASETS_OFFLINE", "1")
-    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
+def build_model(directory, n_positions):
+    """Save a tiny GPT-2 with a WordLevel tokenizer; ``n_positions`` is its context length."""
     from tokenizers import Tokenizer, models, pre_tokenizers, processors
     from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
 
-    model = tmp_path / "tiny-model"
+    directory.mkdir(parents=True, exist_ok=True)
     backend = Tokenizer(
         models.WordLevel({"[UNK]": 0, "[PAD]": 1, "[BOS]": 2, "[EOS]": 3}, unk_token="[UNK]")
     )
@@ -56,19 +56,29 @@ def journey(tmp_path, monkeypatch):
         bos_token="[BOS]",
         eos_token="[EOS]",
     )
-    tokenizer.save_pretrained(model)
+    tokenizer.save_pretrained(directory)
     GPT2LMHeadModel(
         GPT2Config(
             vocab_size=4,
             n_layer=1,
             n_head=1,
             n_embd=8,
-            n_positions=64,
+            n_positions=n_positions,
             bos_token_id=2,
             eos_token_id=3,
             pad_token_id=1,
         )
-    ).save_pretrained(model)
+    ).save_pretrained(directory)
+    return directory
+
+
+@pytest.fixture()
+def journey(tmp_path, monkeypatch):
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setenv("HF_DATASETS_OFFLINE", "1")
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
+    model = build_model(tmp_path / "tiny-model", n_positions=64)
     intake = IntakeService(tmp_path / "intake")
     project = tmp_path / "project"
     (project / "scripts").mkdir(parents=True)
@@ -88,6 +98,26 @@ def test_zero_agent_journey_from_goal_to_trained_adapter(journey):
     # ① 建任务:业务目标 + 样例(零密钥,无任何 Agent 调用)
     session = intake.create("根据客户首次咨询判断售后问题类型", "工单.csv", CSV)
     # ② 基础分析:产品内置判断,不需要 Agent
+    session = confirm_inputs(
+        intake,
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            group_columns=["编号"],
+            excluded_columns=["处理结果"],
+        ),
+    )
+    session = confirm_inputs(
+        intake,
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            group_columns=["编号"],
+            excluded_columns=["处理结果"],
+        ),
+    )
     session = intake.apply_analysis(
         session,
         propose_baseline_analysis(
@@ -141,7 +171,7 @@ def test_zero_agent_journey_from_goal_to_trained_adapter(journey):
     )
     assert record["status"] == "prepared", record["issues"]
     # ⑨ 启动并等待真实产物
-    training.start(record["run_id"], session)
+    training.start(record["run_id"], session, recovery_intake_root=intake.root)
     deadline = time.monotonic() + 90
     while time.monotonic() < deadline:
         result = training.get_status(record["run_id"])
@@ -193,7 +223,7 @@ def test_demo_task_zero_key_journey_to_preflight(journey):
             session,
             target_column="类别",
             group_columns=["编号"],
-            excluded_columns=["处理结果"],
+            excluded_columns=["首次咨询时间", "受理时间", "处理结果", "结案时间"],
         ),
         model="baseline-deterministic",
     )
@@ -274,23 +304,106 @@ def test_open_generation_journey_to_real_trained_adapter(journey):
     record = training.prepare(
         session,
         model,
-        max_length=256,
-        training_options={
-            "num_epochs": 1,
-            "batch_size": 2,
-            "gradient_accumulation_steps": 1,
-            "gradient_checkpointing": False,
-            "logging_steps": 1,
-        },
+        max_length=64,
+        training_options=OPEN_OPTIONS,
     )
     assert record["status"] == "prepared", record["issues"]
+    assert record["context_capacity"]["capacity"] == 64
     training.start(record["run_id"], session)
+    result = _wait_for(training, record["run_id"])
+    assert result["status"] == "succeeded", training.read_logs(record["run_id"], tail=50)
+    manifest = json.loads(Path(result["artifacts"]["manifest"]).read_text())
+    assert manifest["dataset_version"] == session.dataset.version
+    output = Path(result["artifacts"]["manifest"]).parent
+    assert (output / "adapter_config.json").is_file()
+    assert any(output.glob("adapter_model.*"))
+
+
+OPEN_OPTIONS = {
+    "num_epochs": 1,
+    "batch_size": 2,
+    "gradient_accumulation_steps": 1,
+    "gradient_checkpointing": False,
+    "logging_steps": 1,
+}
+
+
+def _wait_for(training, run_id):
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
-        result = training.get_status(record["run_id"])
+        result = training.get_status(run_id)
         if result["status"] in {"succeeded", "failed", "stopped"}:
-            break
+            return result
         time.sleep(0.2)
+    return training.get_status(run_id)
+
+
+def _open_session(journey):
+    intake = journey[0]
+    session = intake.create("根据客户问题生成标准答复", "客服问答.csv", OPEN_SAMPLE)
+    session = intake.apply_analysis(
+        session,
+        propose_baseline_analysis(session, target_column="标准答复", group_columns=("编号",)),
+        model="journey-open",
+    )
+    session = intake.confirm(session.session_id, session.revision)
+    session = intake.validate_full_data(session.session_id, session.revision, "全量.csv", OPEN_FULL)
+    session = intake.confirm_full_data(session.session_id, session.revision)
+    pending = intake.start_label_verification(session.session_id, session.revision, sample_size=2)
+    intake.submit_label_verification(
+        session.session_id,
+        pending["verification_id"],
+        {item["row_id"]: "是" for item in pending["items"]},
+    )
+    return intake.materialize_dataset(session.session_id, session.revision)
+
+
+def test_requested_length_beyond_model_context_is_blocked_before_any_worker(journey, monkeypatch):
+    """64/256: the request exceeds what the model's positions encode, so nothing may start."""
+    _, training, model = journey
+    session = _open_session(journey)
+    with patch.object(training.runner, "launch_training") as launch:
+        record = training.prepare(session, model, max_length=256, training_options=OPEN_OPTIONS)
+        assert record["status"] == "blocked"
+        [issue] = [item for item in record["issues"] if item["code"] == EXCEEDED]
+        assert issue["severity"] == "blocking"
+        assert "256" in record["issues"][0]["message"] and "64" in record["issues"][0]["message"]
+        # A blocked record has no launch button either; the explicit start is refused.
+        with pytest.raises(ValueError, match="只有已准备且未启动的运行可以启动"):
+            training.start(record["run_id"], session, acknowledge_warnings=True)
+        assert all(run["status"] == "blocked" for run in training.list_runs())
+        launch.assert_not_called()
+
+
+def test_start_rechecks_context_length_even_when_prepare_was_earlier(journey, monkeypatch):
+    """The launch gate reads the model itself; acknowledging warnings never covers this check."""
+    _, training, model = journey
+    session = _open_session(journey)
+    record = training.prepare(session, model, max_length=64, training_options=OPEN_OPTIONS)
+    assert record["status"] == "prepared", record["issues"]
+    with (
+        patch(
+            "src.workbench.model_capacity.model_context_capacity",
+            return_value={"capacity": 32, "source": "test", "note": None},
+        ),
+        patch.object(training.runner, "launch_training") as launch,
+        pytest.raises(ValueError, match="上下文长度 32"),
+    ):
+        training.start(record["run_id"], session, acknowledge_warnings=True)
+    launch.assert_not_called()
+    assert training.get_status(record["run_id"])["status"] == "prepared"
+
+
+def test_requested_length_equal_to_model_context_trains(tmp_path, journey):
+    """256/256: a base whose declared positions cover the request trains end to end."""
+    _, training, _ = journey
+    session = _open_session(journey)
+    wide = build_model(tmp_path / "wide-model", n_positions=256)
+    record = training.prepare(session, wide, max_length=256, training_options=OPEN_OPTIONS)
+    assert record["status"] == "prepared", record["issues"]
+    assert record["context_capacity"]["capacity"] == 256
+    training.start(record["run_id"], session)
+    result = _wait_for(training, record["run_id"])
     assert result["status"] == "succeeded", training.read_logs(record["run_id"], tail=50)
     manifest = json.loads(Path(result["artifacts"]["manifest"]).read_text())
     assert manifest["dataset_version"] == session.dataset.version

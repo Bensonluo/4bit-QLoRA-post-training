@@ -13,6 +13,7 @@ from typing import Any
 from uuid import uuid4
 
 from src.workbench.materialize import dataset_is_current
+from src.workbench.model_capacity import capacity_issue, model_context_capacity
 from src.workbench.readonly import open_database, require_writable
 from src.workbench.sources import canonical, content_digest
 from src.workbench.training_preflight import preflight_dataset
@@ -129,7 +130,9 @@ def _model_facts(model_path):
     tokenizer = training_tokenizer(path)
     identity = model_identity(path)
     details = config.to_dict()
-    capacity = details.get("max_position_embeddings") or details.get("n_positions")
+    # One reading of the declared context length for the recommended plan and
+    # for manual runs (`src/workbench/model_capacity.py`).
+    capacity = model_context_capacity(path)["capacity"]
     return {
         "model_path": str(path),
         "status": "available",
@@ -370,9 +373,11 @@ class TrainingPlanService:
         try:
             facts, tokenizer = _model_facts(model_path)
             result["model_identity"] = facts["model_identity"]
-            capacity = facts["context_capacity"]
-            if isinstance(capacity, int) and max_length > capacity:
-                raise ValueError(f"max_length 超过本地模型配置的上下文长度 {capacity}。")
+            capacity = capacity_issue(model_path, max_length)
+            if capacity is not None:
+                result["issues"].append(capacity)
+                if capacity["severity"] == "blocking":
+                    raise ValueError(capacity["message"])
             report = preflight_dataset(session, tokenizer, max_length, sft_protocol=sft_protocol)
             # Agent sees aggregate facts and concrete risk examples, not every training row.
             rows = report.pop("rows", [])
@@ -408,9 +413,18 @@ class TrainingPlanService:
                     dict.fromkeys(grouped[key]["row_ids"] + issue.get("row_ids", []))
                 )[:10]
             report["issues"] = list(grouped.values())
-            result.update(status=report["status"], preflight=report, issues=report["issues"])
+            result.update(
+                status=(
+                    "warnings" if report["status"] == "passed" and capacity else report["status"]
+                ),
+                preflight=report,
+                issues=[*result["issues"], *report["issues"]],
+            )
         except (ValueError, OSError, ImportError, TypeError, KeyError) as exc:
-            result["issues"].append({"severity": "blocking", "message": str(exc)})
+            message = str(exc)
+            # A check that already explained itself is not repeated as a generic failure.
+            if not any(item.get("message") == message for item in result["issues"]):
+                result["issues"].append({"severity": "blocking", "message": message})
         return result
 
     def save(self, session, proposal, context, trace) -> dict:

@@ -6,6 +6,8 @@
 
 import pytest
 
+from tests.unit.keyless_confirmation import confirm_inputs
+
 pytest.importorskip("streamlit")
 
 from tests.unit import test_data_intake_ui as intake_ui
@@ -58,6 +60,16 @@ def test_page_journey_every_stage_shows_next_step(walker):
     stage("①已建任务", ["基础分析"], ["联合分析目标与数据"])
 
     # ② 基础分析后: 预览+对比核验+确认按钮
+    context["session"] = confirm_inputs(
+        service,
+        context["session"],
+        propose_baseline_analysis(context["session"], target_column="类别", group_columns=["编号"]),
+    )
+    context["session"] = confirm_inputs(
+        service,
+        context["session"],
+        propose_baseline_analysis(context["session"], target_column="类别", group_columns=["编号"]),
+    )
     context["session"] = service.apply_analysis(
         context["session"],
         propose_baseline_analysis(context["session"], target_column="类别", group_columns=["编号"]),

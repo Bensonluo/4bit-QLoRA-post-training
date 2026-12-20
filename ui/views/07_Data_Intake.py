@@ -25,6 +25,7 @@ from src.workbench.demo_task import (
     is_demo_session,
 )
 from src.workbench.evaluation_suites import EvalSuiteService
+from src.workbench.input_confirmation import input_confirmation_problem
 from src.workbench.intake_service import (
     IntakeService,
     agreement_evidence_note,
@@ -43,6 +44,7 @@ from src.workbench.training_guidance import (
 )
 from src.workbench.training_runs import TrainingRunService
 from ui.components.agent_settings import render_agent_settings
+from ui.components.input_confirmation import needs_input_confirmation
 from ui.components.preflight_handoff import intake_form_inheritance
 from ui.components.task_state import preparation_progress
 from ui.config import PROJECT_ROOT
@@ -2501,9 +2503,15 @@ with st.expander("本地数据事实与原始行", expanded=session.analysis is 
         "这里展示当前处理阶段的数据；原始资料分别保留在上方资料列表中。统计范围仅为已提供的资料。"
     )
 
+input_problem = (
+    input_confirmation_problem(session) if session.agent_model == "baseline-deterministic" else None
+)
+if input_problem:
+    st.warning(input_problem + "请在下方「业务理解与方案修订」重新生成基础分析。")
 analysis_needs_attention = (
     session.analysis is None
     or bool(session.analysis.questions or session.analysis.capability_gaps)
+    or bool(input_problem)
     or next_action(session) in {"needs_data_revision", "needs_labels", "needs_recipe"}
 )
 with st.expander("业务理解与方案修订", expanded=analysis_needs_attention):
@@ -2586,7 +2594,8 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
         except ValueError as exc:
             st.error(str(exc))
     if action_button(
-        "联合分析目标与数据" if not session.analysis else "根据补充说明重新分析", type="primary"
+        "联合分析目标与数据" if not session.analysis else "根据补充说明重新分析",
+        type="primary" if st.session_state.get("agent_provider_ready") else "secondary",
     ):
         try:
             client = CompatibleChatClient(base_url, model, api_key, allow_remote=allow_remote)
@@ -2609,16 +2618,18 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
     if session.analysis is None or session.agent_model == "baseline-deterministic":
         # 主 CTA 旁的零密钥指路（R130）：折叠器标签再响也压不过上方主按钮的视觉
         # 权重——一句话把「不配 Agent 也行」说在主按钮正下方。
-        st.caption(
-            "不想配置 Agent？下一个折叠项「没有 Agent 服务？用基础分析开始」就是零密钥入口。"
-        )
+        st.caption("不想配置 Agent？「没有 Agent 服务？用基础分析开始」就是零密钥入口。")
         # A restore click rebuilds the form under new keys; the expander it lives in
         # would fold away on that rerun and the click would look like it did nothing.
         # The click plants a one-render keep-open flag; creating the expander consumes
         # it, and every later render leaves the open/closed choice with the user.
         with st.expander(
             "没有 Agent 服务？用基础分析开始（产品内置判断，无需任何密钥）",
-            expanded=st.session_state.pop(f"baseline_keep_open_{session.session_id}", False),
+            # With no analysis service configured, the keyless entry is the way
+            # forward and opens by itself; the Agent settings stay one panel above.
+            expanded=st.session_state.pop(f"baseline_keep_open_{session.session_id}", False)
+            or bool(input_problem)
+            or (not st.session_state.get("agent_provider_ready") and session.analysis is None),
         ):
             st.caption(
                 "基础分析只依据你的字段选择和数据事实生成方案：不判断业务含义，"
@@ -3061,6 +3072,32 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         st.error(message)
                     if label_end_column and not boundary_errors and len(parsed_boundaries) == 3:
                         temporal_policy = shown_policy
+            # The operator's own data states when the prediction is made and which fields
+            # exist by then (built-in examples are exempt); the service rejects a keyless
+            # analysis of them without it.
+            effective_inputs = [
+                column
+                for column in baseline_input_columns
+                if not temporal_policy or column != temporal_policy["label_end_at_column"]
+            ]
+            confirm_inputs = needs_input_confirmation(
+                session, PROJECT_ROOT, baseline_target, baseline_groups, effective_inputs
+            )
+            available_inputs = []
+            if confirm_inputs and baseline_target and baseline_input_columns:
+                from ui.components.input_confirmation import render_input_confirmation
+
+                available_inputs = render_input_confirmation(
+                    session,
+                    target=baseline_target,
+                    groups=baseline_groups,
+                    excluded=baseline_exclude,
+                    input_columns=effective_inputs,
+                    temporal_policy=temporal_policy,
+                    form_key=form_key,
+                    project_root=PROJECT_ROOT,
+                )
+                rendered = [*rendered, "moment"]
             # Kept before the button, so that a change and 「生成」 arriving in one rerun
             # are noted even when the page is left before it reruns after the generation.
             st.session_state[shown_key] = {
@@ -3070,6 +3107,7 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
             if action_button(
                 "生成基础分析并预览",
                 key=f"baseline_apply_{session.session_id}",
+                type="secondary" if st.session_state.get("agent_provider_ready") else "primary",
                 disabled=not baseline_target,
             ):
                 if baseline_temporal and temporal_policy is None:
@@ -3083,16 +3121,40 @@ with st.expander("业务理解与方案修订", expanded=analysis_needs_attentio
                         edited_instruction = st.session_state.get(
                             form_key("instruction", session.session_id)
                         )
-                        session = service.apply_analysis(
+                        draft = propose_baseline_analysis(
                             session,
-                            propose_baseline_analysis(
-                                session,
-                                instruction=(edited_instruction or "").strip() or None,
+                            instruction=(edited_instruction or "").strip() or None,
+                            target_column=baseline_target,
+                            group_columns=baseline_groups,
+                            excluded_columns=baseline_exclude,
+                            temporal_policy=temporal_policy,
+                        )
+                        if confirm_inputs:
+                            # A view of an older revision is refused by the service: the
+                            # confirmation belongs to what this page shows now.
+                            moment = st.session_state.get(form_key("moment", session.session_id))
+                            if not (moment or "").strip():
+                                raise ValueError("请说明预测时刻（例如「客户第一次留言时」）。")
+                            missing = [
+                                field.column
+                                for field in draft.recipe.inputs
+                                if field.column not in available_inputs
+                            ]
+                            if missing:
+                                raise ValueError(
+                                    f"「{'」「'.join(missing)}」尚未确认在预测时可用，请明确选择或排除。"
+                                )
+                            session = service.confirm_inputs(
+                                session.session_id,
+                                session.revision,
+                                prediction_moment=(moment or "").strip(),
+                                available_columns=available_inputs,
                                 target_column=baseline_target,
                                 group_columns=baseline_groups,
-                                excluded_columns=baseline_exclude,
-                                temporal_policy=temporal_policy,
-                            ),
+                            )
+                        session = service.apply_analysis(
+                            session,
+                            draft,
                             model="baseline-deterministic",
                         )
                         # The render after a generation keeps the keyless expander open
@@ -4131,10 +4193,18 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                             "recovery_intake_root": service.root,
                         }
                         if recover_technical
-                        else {}
+                        else (
+                            {"recovery_intake_root": service.root}
+                            if session.agent_model == "baseline-deterministic"
+                            else {}
+                        )
                     )
                     acknowledge = False
-                    if preflight.get("status") == "warnings":
+                    requires_warning_ack = preflight.get("status") == "warnings" or any(
+                        isinstance(issue, dict) and issue.get("severity") == "warning"
+                        for issue in run.get("issues") or []
+                    )
+                    if requires_warning_ack:
                         acknowledge = st.checkbox(
                             "已核对任务规约与预检提示，按当前方案开始训练。",
                             key=f"train_warnings_{run_id}",
@@ -4142,7 +4212,7 @@ if next_action(session) in {"ready_for_training_preflight", "preflight_passed"} 
                     if action_button(
                         "启动这轮训练",
                         key=f"start_{run_id}",
-                        disabled=preflight.get("status") == "warnings" and not acknowledge,
+                        disabled=requires_warning_ack and not acknowledge,
                     ):
                         try:
                             if run_iteration:

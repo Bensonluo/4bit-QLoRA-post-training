@@ -114,4 +114,9 @@ def render_agent_settings(path: Path) -> tuple[str, str, str, bool]:
                 key="agent_remote_consent",
                 disabled=DISPLAY_ONLY,
             )
+    # Whether an analysis service is in reach: a saved configuration or a key for
+    # this session. Without one the page opens on the keyless entry.
+    st.session_state["agent_provider_ready"] = bool(
+        model.strip() and base_url.strip() and (intake.is_local_endpoint(base_url) or api_key)
+    )
     return base_url, model, api_key, allow_remote and not DISPLAY_ONLY

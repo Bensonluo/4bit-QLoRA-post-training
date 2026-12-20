@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.unit.keyless_confirmation import confirm_inputs
+
 pytest.importorskip("streamlit")
 from streamlit.testing.v1 import AppTest
 
@@ -1358,6 +1360,16 @@ def test_demo_full_companion_gated_by_digest_and_validates(data_page):
     assert is_demo_session(hashlib.sha256(sample[1]).hexdigest(), ui.config.PROJECT_ROOT)
 
     def confirmed(source_session):
+        source_session = confirm_inputs(
+            service,
+            source_session,
+            propose_baseline_analysis(
+                source_session,
+                target_column="类别",
+                group_columns=["编号"],
+                excluded_columns=["处理结果"],
+            ),
+        )
         updated = service.apply_analysis(
             source_session,
             propose_baseline_analysis(

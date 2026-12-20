@@ -6,8 +6,12 @@ import sys
 import pytest
 
 from scripts import data_intake
+from src.workbench import training_runs
 from src.workbench.intake_service import IntakeService
 from tests.unit.test_data_intake import CSV, analysis
+
+# Captured at import time: fixtures replace the class on the module.
+REAL_SERVICE = training_runs.TrainingRunService
 
 _FULL_CSV = (
     "编号,客户描述,类别,处理结果\n" + "".join(f"{i:03d},描述{i},质量,补发\n" for i in range(1, 11))
@@ -201,6 +205,19 @@ def test_train_status_prints_plain_language_summary(training_cli, capsys):
     assert "对照" in err
 
 
+def test_keyless_start_passes_live_store_even_without_recovery(training_cli, capsys, tmp_path):
+    run, session, calls = training_cli
+    store = IntakeService(tmp_path / "intake")
+    # The command's responsibility is to pass the live store. The real
+    # training service independently enforces confirmation and freshness.
+    session.agent_model = "baseline-deterministic"
+    session = store._save(session, session.revision)
+    assert run("train-start", session.session_id, "run-1", "--revision", session.revision) == 0
+    assert calls[-1][3]["recovery_intake_root"] == store.root
+    assert not calls[-1][3].get("recover_technical_failures")
+    assert json.loads(capsys.readouterr().out)["status"] == "running"
+
+
 def test_train_start_forwards_explicit_technical_recovery_authorization(
     training_cli, capsys, tmp_path
 ):
@@ -290,3 +307,50 @@ def test_train_start_run_summary_includes_plan_trace_line(training_cli, capsys, 
     err = capsys.readouterr().err
     assert "工具核查轨迹：2 次调用，成功 1 次、失败 1 次" in err
     assert "训练方案只依赖成功的调用" in err
+
+
+def test_train_prepare_reports_requested_length_beyond_model_context(
+    training_cli, capsys, tmp_path
+):
+    """64/256 through the real service: stdout stays JSON and names the limit and its source."""
+    from tests.unit.test_product_journey import build_model
+
+    run, session, calls = training_cli
+    # The blind label check precedes every model check in the real service.
+    intake = IntakeService(tmp_path / "intake")
+    pending = intake.start_label_verification(session.session_id, session.revision)
+    targets = {row.row_id: row.target for row in session.full_data.preview.rows}
+    intake.submit_label_verification(
+        session.session_id,
+        pending["verification_id"],
+        {item["row_id"]: targets[item["row_id"]] for item in pending["items"]},
+    )
+    monkeypatch_service = training_runs.TrainingRunService
+    training_runs.TrainingRunService = REAL_SERVICE
+    try:
+        model = build_model(tmp_path / "base", n_positions=64)
+        assert (
+            run(
+                "train-prepare",
+                session.session_id,
+                "--revision",
+                session.revision,
+                "--model-path",
+                str(model),
+                "--max-length",
+                256,
+            )
+            == 0
+        )
+    finally:
+        training_runs.TrainingRunService = monkeypatch_service
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "blocked"
+    assert result.get("context_capacity") == {
+        "capacity": 64,
+        "source": "config.json 的 n_positions",
+        "note": None,
+    }, result
+    [issue] = [item for item in result["issues"] if item["code"] == "context_capacity_exceeded"]
+    assert "超过本地模型的上下文长度 64" in issue["message"]
+    assert calls == []

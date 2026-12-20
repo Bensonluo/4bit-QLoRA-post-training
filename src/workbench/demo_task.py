@@ -95,6 +95,22 @@ def is_demo_session(source_digest: str, project_root: Path) -> bool:
     return sample is not None and source_digest == hashlib.sha256(sample[1]).hexdigest()
 
 
+def is_builtin_example(source_digest: str, project_root: Path) -> bool:
+    """Whether a source is one of the built-in examples, by content digest only.
+
+    Their column meanings are product facts, so a keyless analysis of them does not
+    need the operator's input confirmation. A file that only shares a demo file name
+    is not a built-in example.
+    """
+    if is_demo_session(source_digest, project_root):
+        return True
+    for spec in DEMO_VARIANTS.values():
+        data = _demo_bytes(project_root, spec["sample"])
+        if data is not None and source_digest == hashlib.sha256(data).hexdigest():
+            return True
+    return False
+
+
 # 泛化演示:三大任务原型各有内置演示数据,新用户零寻找成本体验不同形态。
 DEMO_VARIANTS = {
     "generation": {

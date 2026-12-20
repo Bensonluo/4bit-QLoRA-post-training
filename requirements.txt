@@ -21,7 +21,7 @@ tensorboard>=2.15.0
 # CLI utilities
 typer>=0.9.0
 rich>=13.7.0
-pydantic>=2.5.0
+pydantic>=2.12.0
 pyyaml>=6.0.0
 
 # Data processing

@@ -66,7 +66,12 @@ def test_actual_context_and_probe_do_not_prepare_a_run(plans, tmp_path):
     lost = service.probe(session, str(model), 2)
     assert lost["status"] == "blocked"
     assert any(issue.get("code") == "answer_lost" for issue in lost["issues"])
-    assert service.probe(session, str(model), 65)["status"] == "blocked"
+    # The declared positions bound the requested length even when no row is long.
+    over = service.probe(session, str(model), 65)
+    assert over["status"] == "blocked"
+    [issue] = [item for item in over["issues"] if item.get("code") == "context_capacity_exceeded"]
+    assert "上下文长度 64" in issue["message"]
+    assert service.probe(session, str(model), 64)["status"] == "passed"
 
 
 def test_probe_keeps_unknown_answer_consumption_unknown(plans, monkeypatch):

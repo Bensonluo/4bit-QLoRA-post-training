@@ -354,7 +354,7 @@ python scripts/registry_cli.py info \
 
 ## 📊 Dashboard Tour
 
-Nine pages covering the full ML lifecycle — business goal through chatting with the result. The sidebar groups them into 业务任务 / 训练与证据 / 模型管理 / 数据工具:
+Ten pages cover the workflow from a business goal through trying the result. The sidebar groups them into 业务任务 / 训练与证据 / 模型管理 / 数据工具:
 
 | Page | What you do there |
 |------|-------------------|
@@ -508,6 +508,8 @@ python scripts/launch_dashboard.py  # Starts both MLflow + Streamlit
 
 ## 🗺️ Roadmap
 
+The [90-day product roadmap](docs/plans/roadmap.md) focuses on verifying inputs, comparing the current process before training, reviewing regressions and testing real adoption. See the [development queue](docs/plans/development-plan.md), [independent acceptance checklist](docs/plans/acceptance.md) and [pilot worksheet](docs/plans/pilot.md). The checkmarks below track engineering coverage. External validation is tracked separately.
+
 **Core line — from business goal to verified fine-tuning** ([north star](docs/plans/north-star.md)):
 
 - [x] P0 · Goal + sample analysis: joint diagnosis, clarifying questions, data recipe with real previews
@@ -515,14 +517,14 @@ python scripts/launch_dashboard.py  # Starts both MLflow + Streamlit
 - [x] P2 · First training round: agent-recommended plans, local training, baseline/adapter comparison on the same dev set, one authorized OOM recovery
 - [x] P3 · Second round & acceptance: bad-case evidence, frozen eval suites, hypothesis-driven data revision, base/parent/round comparison, adopt-iterate-stop decisions, final acceptance on held-out test
 - [ ] P0–P3 on real customer tasks (all stages above are technically verified end-to-end on fictional data; real business acceptance is the open milestone)
-- [ ] P4 · On demand: DPO/GRPO through the same goal→data loop, external API models in comparisons, time-based splits for forecasting tasks
+- [ ] P4 · On demand: DPO/GRPO through the same goal→data loop, external API models in comparisons, and broader validation of the [existing time-based splits](docs/business-evaluation.md) on real forecasting tasks
 
 **Platform foundation (shipped):**
 
 - [x] Cross-platform training (NVIDIA / Apple Silicon / CPU)
 - [x] Semantic safety layer: blind label verification, contrast checks, learnability probe, scenario matrix regression
 - [x] SFT + DPO + GRPO + Domain Adaptation
-- [x] Streamlit dashboard (9 pages) + MLflow tracking + Model Registry
+- [x] Streamlit dashboard (10 pages) + MLflow tracking + Model Registry
 - [x] Distributed training (FSDP / DeepSpeed / DDP)
 - [x] Medical entity + master data domain showcases
 - [x] Difficulty-stratified evaluation
@@ -567,7 +569,7 @@ If this project helped you fine-tune on budget hardware, please ⭐ star the rep
 - **语义安全层(与任务类型无关)**:盲标核验(隐藏答案让用户自己标)、对比核验(配对选择,防盲点头)、可学性探针(训练前探明可学性)、确定性门禁——业务语义判断不静默通过;场景矩阵持续回归输入形态边界(编码、宽表、混合类型、标点变体等)
 - **跨平台训练**:自动检测 NVIDIA GPU(4-bit QLoRA)/ Apple Silicon(bf16 MPS)/ CPU
 - **四种后训练技术**:SFT(监督微调)、DPO(直接偏好优化)、GRPO(组相对策略优化,可插拔奖励)、领域适配
-- **Streamlit 全生命周期面板**:目标与数据 → 配置训练 → 监控 → 评估 → 对比 → 对话,9 个页面
+- **Streamlit 全生命周期面板**:目标与数据 → 配置训练 → 监控 → 评估 → 对比 → 对话,10 个页面
 - **MLflow 实验追踪**:自动记录指标、参数对比、运行历史
 - **领域适配系统**:内置医疗实体匹配示范(中文药品名/医院名归一化)
 - **难度分层评测**:简单/中等/困难三档,带置信度校准

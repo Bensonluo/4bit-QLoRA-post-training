@@ -256,6 +256,20 @@ def main() -> int:
     )
     baseline.add_argument("--instruction", help="覆盖任务指令（缺省按业务目标与字段自动生成）")
     baseline.add_argument(
+        "--prediction-moment",
+        help="预测时刻（例如「客户第一次留言时」）。自有数据必填：产品不推断字段的可得时间",
+    )
+    baseline.add_argument(
+        "--available",
+        help="预测时已经存在的输入字段（逗号分隔）。自有数据必填；草案的每个输入都须在其中，"
+        "其余字段请用 --exclude 排除",
+    )
+    baseline.add_argument(
+        "--expected-revision",
+        type=int,
+        help="输入确认所依据的任务版本（show 给出）；任务已被其他页面改动时拒绝",
+    )
+    baseline.add_argument(
         "--temporal", action="store_true", help="按时间分区切分（需三个时间字段与三个边界）"
     )
     baseline.add_argument("--available-at-column", help="信息实际可获得时间字段")
@@ -1102,7 +1116,11 @@ def main() -> int:
                                 "recovery_intake_root": service.root,
                             }
                             if args.recover_technical_failures
-                            else {}
+                            else (
+                                {"recovery_intake_root": service.root}
+                                if session.agent_model == "baseline-deterministic"
+                                else {}
+                            )
                         ),
                     )
                 else:
@@ -1383,7 +1401,11 @@ def main() -> int:
                                 "recovery_intake_root": service.root,
                             }
                             if args.recover_technical_failures
-                            else {}
+                            else (
+                                {"recovery_intake_root": service.root}
+                                if session.agent_model == "baseline-deterministic"
+                                else {}
+                            )
                         ),
                     )
             elif args.command == "train-status":
@@ -1644,19 +1666,53 @@ def main() -> int:
                     "observation_end": args.observation_end.strip(),
                 }
             from src.workbench.baseline_analysis import propose_baseline_analysis
+            from src.workbench.input_confirmation import known_demo_mapping
 
-            session = service.apply_analysis(
+            analysis = propose_baseline_analysis(
                 session,
-                propose_baseline_analysis(
-                    session,
+                target_column=args.target,
+                group_columns=args.group,
+                excluded_columns=args.exclude,
+                instruction=(args.instruction or "").strip() or None,
+                temporal_policy=temporal_policy,
+            )
+            if args.expected_revision is not None and args.expected_revision != session.revision:
+                raise ValueError("任务已更新，请先查看最新内容，再确认预测时刻与可用输入。")
+            if not known_demo_mapping(
+                session,
+                args.target,
+                list(analysis.recipe.group_columns),
+                [field.column for field in analysis.recipe.inputs],
+                service.project_root,
+            ):
+                # The page asks for the same statement before it generates; a script is
+                # given it explicitly and nothing about availability is inferred.
+                draft_inputs = [field.column for field in analysis.recipe.inputs]
+                available = [
+                    name.strip() for name in (args.available or "").split(",") if name.strip()
+                ]
+                unlisted = [name for name in draft_inputs if name not in available]
+                if not (args.prediction_moment or "").strip() or not args.available:
+                    raise ValueError(
+                        "自有数据做基础分析需要先确认预测时刻与可用输入"
+                        "（产品不推断字段在业务上的可得时间）："
+                        f"请提供 --prediction-moment 和 --available。本次草案的输入字段："
+                        f"{'、'.join(draft_inputs)}；不作为输入的字段请用 --exclude 排除。"
+                    )
+                if unlisted:
+                    raise ValueError(
+                        f"「{'」「'.join(unlisted)}」没有确认为预测时可用的输入。"
+                        "请加入 --available，或用 --exclude 排除后再生成。"
+                    )
+                session = service.confirm_inputs(
+                    args.session_id,
+                    session.revision if args.expected_revision is None else args.expected_revision,
+                    prediction_moment=args.prediction_moment,
+                    available_columns=available,
                     target_column=args.target,
                     group_columns=args.group,
-                    excluded_columns=args.exclude,
-                    instruction=(args.instruction or "").strip() or None,
-                    temporal_policy=temporal_policy,
-                ),
-                model="baseline-deterministic",
-            )
+                )
+            session = service.apply_analysis(session, analysis, model="baseline-deterministic")
             if replacing_baseline:
                 print(
                     "已替换此前的基础分析：预览与确认状态随之失效，请重新核对。",

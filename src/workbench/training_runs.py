@@ -16,8 +16,14 @@ from typing import Any
 from uuid import uuid4
 
 from src.utils.model_files import config_and_tokenizer_files
+from src.workbench.input_confirmation import KEYLESS_MODEL, require_input_confirmation
 from src.workbench.intake_models import IntakeSession
 from src.workbench.materialize import dataset_is_current
+from src.workbench.model_capacity import (
+    capacity_issue,
+    model_context_capacity,
+    require_within_capacity,
+)
 from src.workbench.readonly import require_writable
 from src.workbench.sources import canonical, content_digest
 from src.workbench.training_preflight import load_local_tokenizer, preflight_dataset
@@ -244,6 +250,21 @@ def _require_verified_labels(session: IntakeSession, *, action: str) -> None:
         )
 
 
+def _require_confirmed_inputs(
+    session: IntakeSession, *, action: str, project_root: Path | None = None
+) -> None:
+    """A keyless task launches only on inputs the operator confirmed for its moment.
+
+    Tasks analyzed with an agent and built-in examples are outside this check.
+    """
+    if session.agent_model != KEYLESS_MODEL:
+        return
+    try:
+        require_input_confirmation(session, project_root=project_root)
+    except ValueError as exc:
+        raise ValueError(f"{exc} 再{action}训练。") from None
+
+
 def _load_recovery_binding(record: dict, directory: Path) -> dict:
     binding = json.loads((directory / "intake-store.json").read_text(encoding="utf-8"))
     if (
@@ -259,7 +280,11 @@ def _load_recovery_binding(record: dict, directory: Path) -> dict:
 
 
 def load_bound_intake_session(
-    record: dict, directory: Path, *, intake_root: str | Path | None = None
+    record: dict,
+    directory: Path,
+    *,
+    intake_root: str | Path | None = None,
+    action: str = "自动恢复",
 ) -> IntakeSession:
     """Reload the exact prepared task store, never initializing a missing store.
 
@@ -296,6 +321,8 @@ def load_bound_intake_session(
             or current.source != snapshot.source
             or current.sources != snapshot.sources
             or current.analysis != snapshot.analysis
+            or current.agent_model != snapshot.agent_model
+            or current.input_confirmation != snapshot.input_confirmation
             or current.full_data != snapshot.full_data
             or current.dataset is None
             or current.dataset.model_dump() != record["dataset"]
@@ -304,9 +331,10 @@ def load_bound_intake_session(
             raise ValueError("task changed")
     except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error):
         raise ValueError(
-            "原任务存储不可读或任务已变化，无法安全自动恢复；请检查后重新准备训练。"
+            f"原任务存储不可读或任务已变化，无法安全{action}；请检查后重新准备训练。"
         ) from None
-    _require_verified_labels(current, action="自动恢复")
+    _require_verified_labels(current, action=action)
+    _require_confirmed_inputs(current, action=action)
     return current
 
 
@@ -459,8 +487,18 @@ class TrainingRunService:
             # 盲标核验门禁：监督信号的业务含义必须经用户独立复现（隐藏答案对抽样行作答
             # 并与数据标签一致）。核验与全量来源/配方摘要绑定，数据或方案变化后自动失效。
             _require_verified_labels(session, action="准备")
+            _require_confirmed_inputs(session, action="准备", project_root=self.project_root)
             if type(max_length) is not int or max_length <= 0:
                 raise ValueError("max_length 必须是正整数。")
+            # Every sequence is padded to this length, so the model's own declared
+            # positions bound it even when all rows are short. The token preflight
+            # below cannot see that limit.
+            record["context_capacity"] = model_context_capacity(path)
+            capacity = capacity_issue(path, max_length)
+            if capacity is not None:
+                record["issues"].append(capacity)
+                if capacity["severity"] == "blocking":
+                    raise ValueError(capacity["message"])
             train_options, model_overrides = dict(training_options or {}), dict(model_options or {})
             if "output_dir" in train_options or any(
                 key in model_overrides for key in ("name", "max_length", "trust_remote_code")
@@ -526,7 +564,8 @@ class TrainingRunService:
                 session, training_tokenizer(path), max_length, sft_protocol=data.sft_protocol
             )
             record["preflight"] = preflight
-            record["issues"] = preflight["issues"]
+            # The capacity result (warning) stays next to the token preflight findings.
+            record["issues"] = [*record["issues"], *preflight["issues"]]
             config = {
                 "model": asdict(model),
                 "training": asdict(training),
@@ -542,9 +581,15 @@ class TrainingRunService:
             write_json(directory / "session.json", session.model_dump())
             write_json(directory / "config.json", config)
         except (ValueError, TypeError, OSError, ImportError) as exc:
-            record["issues"].append(
-                {"code": "prepare_failed", "severity": "blocking", "message": str(exc)}
-            )
+            message = str(exc)
+            # A check that already explained itself is not repeated as a generic failure.
+            if not any(
+                isinstance(item, dict) and item.get("message") == message
+                for item in record["issues"]
+            ):
+                record["issues"].append(
+                    {"code": "prepare_failed", "severity": "blocking", "message": message}
+                )
         write_json(directory / "run.json", record)
         return record
 
@@ -578,14 +623,32 @@ class TrainingRunService:
         # Verification can change independently of the immutable dataset and
         # revision. Recheck the latest supplied session before any launch.
         _require_verified_labels(session, action="启动")
+        _require_confirmed_inputs(session, action="启动", project_root=self.project_root)
         recovery_store = None
+        # The supplied session might be a previously valid snapshot. The
+        # prepared record identifies whether a live keyless confirmation is
+        # required, including when the caller changes the supplied model label.
+        prepared_session = IntakeSession.model_validate_json(
+            (directory / "session.json").read_text(encoding="utf-8")
+        )
+        keyless = KEYLESS_MODEL in {session.agent_model, prepared_session.agent_model}
+        if keyless and recovery_intake_root is None:
+            raise ValueError("零密钥任务启动时需要当前任务存储，以重新核对输入确认和数据版本。")
+        store_action = "自动恢复" if recover_technical_failures else "启动"
         if recover_technical_failures and recovery_intake_root is None:
             raise ValueError("原任务存储未绑定，无法授权自动恢复；请指定当前任务存储。")
         if recovery_intake_root is not None:
             recovery_store = Path(recovery_intake_root).expanduser().resolve()
-            load_bound_intake_session(record, self._directory(run_id), intake_root=recovery_store)
+            load_bound_intake_session(
+                record, self._directory(run_id), intake_root=recovery_store, action=store_action
+            )
         if model_identity(Path(record["model_path"])) != record["model_identity"]:
             raise ValueError("本地模型或 tokenizer 文件发生变化，请重新准备训练。")
+        # A run prepared before this check existed, or from a record whose length
+        # was edited, is refused here: no worker is started for it.
+        capacity_warning = require_within_capacity(
+            record["model_path"], record["config"]["model"]["max_length"]
+        )
         report = preflight_dataset(
             session,
             training_tokenizer(record["model_path"]),
@@ -594,6 +657,12 @@ class TrainingRunService:
         )
         if report["status"] == "blocked":
             raise ValueError("启动前数据校验未通过，请处理预检问题。")
+        if capacity_warning is not None and not acknowledge_warnings:
+            raise ValueError(
+                "预检存在需核对的警告："
+                + capacity_warning["message"]
+                + "请重新准备或明确确认后启动。"
+            )
         if report["status"] == "warnings" and not acknowledge_warnings:
             raise ValueError("预检存在需核对的警告，请查看并明确确认后启动。")
         from src.tracking.runner import _metadata_lock
@@ -611,7 +680,9 @@ class TrainingRunService:
             # Preflight may be slow. Re-read the bound task before committing
             # the launch, including for a recovery child with no further retry.
             if recovery_store is not None:
-                load_bound_intake_session(latest, directory, intake_root=recovery_store)
+                load_bound_intake_session(
+                    latest, directory, intake_root=recovery_store, action=store_action
+                )
             # Exclusive marker prevents duplicate starts from separate UI/CLI requests.
             try:
                 (directory / "started").touch(exist_ok=False)

@@ -461,3 +461,32 @@ def test_mlflow_reference_records_exact_run_id_without_claiming_missing_runs(mon
     reference = mlflow_reference(config, record)
     assert reference["mlflow_run_id"] is None
     assert reference["mlflow_status"] == "not_started"
+
+
+def test_undeclared_context_length_is_named_as_a_warning_not_a_limit(environment):
+    """A base whose metadata states no context length passes prepare with an explicit caveat."""
+    import json
+
+    _, session, service, model = environment
+    config_path = model / "config.json"
+    config = json.loads(config_path.read_text())
+    capacity_keys = [key for key in ("max_position_embeddings", "n_positions") if key in config]
+    assert capacity_keys, (
+        "the fixture model must declare its length for this rewrite to mean anything"
+    )
+    for key in capacity_keys:
+        del config[key]
+    config_path.write_text(json.dumps(config))
+    record = _prepare(environment)
+    assert record["status"] == "prepared", record["issues"]
+    assert record["context_capacity"]["capacity"] is None
+    assert record["context_capacity"]["note"]
+    [warning] = [item for item in record["issues"] if item["code"] == "context_capacity_unknown"]
+    assert warning["severity"] == "warning"
+    with patch.object(service.runner, "launch_training") as launch:
+        with pytest.raises(ValueError, match="预检存在需核对的警告"):
+            service.start(record["run_id"], session)
+        launch.assert_not_called()
+        service.start(record["run_id"], session, acknowledge_warnings=True)
+        launch.assert_called_once()
+    service.stop(record["run_id"])

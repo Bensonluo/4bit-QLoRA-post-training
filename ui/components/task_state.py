@@ -7,6 +7,7 @@ from html import escape
 
 import streamlit as st
 
+from src.workbench.intake_models import IntakeSession
 from src.workbench.intake_service import next_action
 
 
@@ -78,3 +79,27 @@ def preparation_progress(session) -> None:
         )
         + "</ol>"
     )
+
+
+RESUME_LABEL_CHARS = 28
+
+
+def resume_task(sessions: list) -> IntakeSession | None:
+    """The task a returning user continues: the most recently updated readable one.
+
+    Ties keep the stored order (newest creation first), so the choice does not
+    depend on how the list was built. A record without an update time is used
+    only when no task has one.
+    """
+    readable = [session for session in sessions if isinstance(session, IntakeSession)]
+    dated = [session for session in readable if session.updated_at]
+    if not dated:
+        return readable[0] if readable else None
+    return max(dated, key=lambda session: session.updated_at)
+
+
+def resume_label(session: IntakeSession) -> str:
+    goal = session.goal.strip() or "未命名任务"
+    if len(goal) > RESUME_LABEL_CHARS:
+        goal = goal[:RESUME_LABEL_CHARS] + "…"
+    return f"继续「{goal}」"

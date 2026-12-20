@@ -354,6 +354,8 @@ class IterationService:
         if record["status"] != "prepared":
             raise ValueError("只有准备完成的改进轮次可以启动。")
         options = {"acknowledge_warnings": acknowledge_warnings}
+        if recovery_intake_root is not None:
+            options["recovery_intake_root"] = recovery_intake_root
         if recover_technical_failures:
             options["recover_technical_failures"] = True
             options["recovery_intake_root"] = recovery_intake_root

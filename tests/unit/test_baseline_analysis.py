@@ -5,6 +5,7 @@ import pytest
 from src.workbench.baseline_analysis import propose_baseline_analysis
 from src.workbench.intake_models import IntakeAnalysis
 from src.workbench.intake_service import IntakeService, next_action_phrase
+from tests.unit.keyless_confirmation import confirm_inputs
 from tests.unit.test_data_intake import CSV
 
 
@@ -49,6 +50,16 @@ def test_baseline_respects_groups_and_exclusions(store):
 
 def test_baseline_applies_through_the_real_preview_pipeline(store):
     service, session = store
+    session = confirm_inputs(
+        service,
+        session,
+        propose_baseline_analysis(session, target_column="类别", group_columns=["编号"]),
+    )
+    session = confirm_inputs(
+        service,
+        session,
+        propose_baseline_analysis(session, target_column="类别", group_columns=["编号"]),
+    )
     updated = service.apply_analysis(
         session,
         propose_baseline_analysis(session, target_column="类别", group_columns=["编号"]),
@@ -92,7 +103,17 @@ def test_baseline_cli_prints_canonical_tail_and_next_steps_line(tmp_path):
 
     service = IntakeService(tmp_path / "intake")
     session = service.create("根据客户描述判断售后类别", "工单.csv", CSV)
-    result = invoke(service, "baseline-analyze", session.session_id, "--target", "类别")
+    result = invoke(
+        service,
+        "baseline-analyze",
+        session.session_id,
+        "--target",
+        "类别",
+        "--prediction-moment",
+        "工单结案后复盘（此时处理结果已存在）",
+        "--available",
+        "编号,客户描述,处理结果",
+    )
     assert result.returncode == 0, result.stderr
     assert next_action_phrase("review_preview") in result.stderr
     assert "下一步：" in result.stderr
@@ -171,6 +192,8 @@ def test_label_variants_get_map_values_draft_in_recipe(tmp_path):
     # 草案覆盖答案列全部已见取值:变体映射到多数写法,非变体原样保留(严格映射不报错)。
     assert draft.mapping == {"质量": "质量", "质量。": "质量", "物流": "物流"}
     # 草案走真实链路:预览里变体已归一,答案只剩规范写法。
+    session = confirm_inputs(service, session, analysis)
+    session = confirm_inputs(service, session, analysis)
     updated = service.apply_analysis(session, analysis, model="baseline-deterministic")
     targets = {row.target for row in updated.preview.rows}
     assert targets == {"质量", "物流"}
@@ -225,6 +248,8 @@ def test_variant_tie_picks_first_seen_and_says_so(tmp_path):
     analysis2 = propose_baseline_analysis(session2, target_column="类别")
     assert analysis2.recipe.targets[0].transforms[0].mapping == draft.mapping
     # 平票草案同样可执行:预览全部按先出现写法归一,无问题行。
+    session = confirm_inputs(service, session, analysis)
+    session = confirm_inputs(service, session, analysis)
     updated = service.apply_analysis(session, analysis, model="baseline-deterministic")
     assert {row.target for row in updated.preview.rows} == {"质量。", "物流"}
     assert updated.preview.counts["ready"] == 10
@@ -259,6 +284,8 @@ def test_variant_draft_cites_evidence_rows(tmp_path):
         cited_values.add(rows_by_id[row_id].values["类别"])
     assert cited_values == variant_forms
     # 证据行引用走真实校验:apply_analysis 的证据行核对不报错。
+    session = confirm_inputs(service, session, analysis)
+    session = confirm_inputs(service, session, analysis)
     service.apply_analysis(session, analysis, model="baseline-deterministic")
 
 
@@ -453,6 +480,26 @@ def test_baseline_temporal_rejects_row_time_order_violation(tmp_path):
 def test_baseline_temporal_applies_and_materializes_point_in_time(tmp_path):
     """基础分析 + 用户时间方案走完整真实链路:预览可确认,物化按时间分区并保留排除。"""
     service, session = temporal_store(tmp_path)
+    session = confirm_inputs(
+        service,
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            excluded_columns=["编号"],
+            temporal_policy=BASELINE_TEMPORAL,
+        ),
+    )
+    session = confirm_inputs(
+        service,
+        session,
+        propose_baseline_analysis(
+            session,
+            target_column="类别",
+            excluded_columns=["编号"],
+            temporal_policy=BASELINE_TEMPORAL,
+        ),
+    )
     session = service.apply_analysis(
         session,
         propose_baseline_analysis(
