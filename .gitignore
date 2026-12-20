@@ -120,3 +120,4 @@ EOF
 amp
 mlflow.db
 /.playwright-mcp
+/docs/
